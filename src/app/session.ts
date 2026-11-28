@@ -48,9 +48,10 @@ interface EnemyView {
   kind: EnemyKind
   /** Ragdoll state after the kill event: ballistic tumble + ground bounces. */
   rag?: { dx: number; dz: number; spin: number; vy: number; y: number }
-  /** Previous frame position — velocity estimate drives flinches. */
+  /** Previous frame position & angle — velocity & turnRate estimates drive animation feel. */
   lastX?: number
   lastZ?: number
+  lastAng?: number
 }
 
 const BULLET_GEO = new THREE.BoxGeometry(0.5, 0.5, 2.6)
@@ -326,13 +327,16 @@ export class Session {
     } else {
       const p0 = vm.players[0]
       if (!p0) return
+      const effCand = this.manualCandidateId >= 0 ? this.manualCandidateId : (vm.candidateId ?? -1)
       let bestScore = Infinity
       for (const e of vm.enemies) {
         if (e.seq[e.ti] !== ch) continue
         const d = Math.hypot(e.x - p0.x, e.z - p0.z)
+        const danger = d < 16 ? (16 - d) * 1.1 : 0
         const threat = ((e.windup ?? 0) > 0 ? 18 : 0) + (e.kind === 'ELITE' ? 6 : e.kind === 'RUNNER' ? 4 : e.kind === 'FLANKER' ? 3 : 0)
+        const prefer = e.id === effCand ? 26 : 0
         const lower = e.z > p0.z + 6 ? 4 : 0
-        const s = d - threat - (e.ti > 0 ? 8 : 0) - lower
+        const s = d - danger - threat - (e.ti > 0 ? 8 : 0) - prefer - lower
         if (s < bestScore) { bestScore = s; target = e }
       }
     }
@@ -349,9 +353,11 @@ export class Session {
     this.enemies.get(target.id)?.actor.hit()
     const from = this.playerActors[this.localId]?.muzzle() ?? new THREE.Vector3()
     const hitY = KINDS[target.kind].scale * 4.5
-    this.vfx.showBeam(from, new THREE.Vector3(target.x, hitY, target.z), 0.1)
-    this.vfx.impactFlash(target.x, hitY, target.z, 0xffd9a0, 1.3, 0.11)
-    this.vfx.sparkBurst(target.x, hitY * 0.75, target.z, 0xffd9a0, 8, 0.9)
+    this.vfx.showBeam(from, new THREE.Vector3(target.x, hitY, target.z), 0.11)
+    this.vfx.impactFlash(from.x, from.y, from.z, 0x38bdf8, 0.75, 0.08)
+    this.vfx.impactFlash(target.x, hitY, target.z, 0xf59e0b, 1.15, 0.11)
+    this.vfx.sparkBurst(target.x, hitY * 0.75, target.z, 0x38bdf8, 6, 0.85)
+    this.vfx.addKick(0.14)
   }
 
   /* ------------------------------------------------ loop ------------------------------------------------ */
@@ -777,6 +783,7 @@ export class Session {
       const actor = this.playerActors[i]
       if (!holder || !actor) return
       holder.position.set(p.x, p.y, p.z)
+      let playerTurn = 0
       if (i === this.localId) {
         const wantAng = lockedEnemy
           ? Math.atan2(lockedEnemy.x - p.x, lockedEnemy.z - p.z)
@@ -784,7 +791,9 @@ export class Session {
         let diff = wantAng - this.localAng
         while (diff > Math.PI) diff -= Math.PI * 2
         while (diff < -Math.PI) diff += Math.PI * 2
-        this.localAng += diff * Math.min(1, dt * 14)
+        const stepAng = diff * Math.min(1, dt * 14)
+        this.localAng += stepAng
+        playerTurn = stepAng / Math.max(dt, 1e-4)
         holder.rotation.y = this.localAng
       } else {
         holder.rotation.y = p.ang
@@ -795,6 +804,7 @@ export class Session {
         aiming: i === this.localId && (this.lockFeedbackId >= 0 || vm.lockId >= 0 || this.fireFlashT > 0),
         speed: 15,
         air: p.y > 0.4,
+        turnRate: playerTurn,
       })
     })
     // Landing thud: local player touched down from a real fall.
@@ -839,6 +849,11 @@ export class Session {
       const nearest = vm.players.reduce((a, b) =>
         Math.hypot(a.x - e.x, a.z - e.z) < Math.hypot(b.x - e.x, b.z - e.z) ? a : b)
       const ang = e.ang ?? Math.atan2(nearest.x - e.x, nearest.z - e.z)
+      let angDiff = ang - (view.lastAng ?? ang)
+      while (angDiff > Math.PI) angDiff -= Math.PI * 2
+      while (angDiff < -Math.PI) angDiff += Math.PI * 2
+      const enemyTurn = angDiff / Math.max(dt, 1e-4)
+      view.lastAng = ang
       view.holder.rotation.y = ang
       // Flinch when launched hard (knockback velocity estimate).
       const vel = Math.hypot(e.x - (view.lastX ?? e.x), e.z - (view.lastZ ?? e.z)) / Math.max(dt, 1e-4)
@@ -858,6 +873,7 @@ export class Session {
         speed: 3 + moveSpeed * 0.9,
         air: e.y > 0.5,
         strafe,
+        turnRate: enemyTurn,
         stagger: (e.stag ?? 0) > 0.02,
         windup: Math.min(1, (e.windup ?? 0) / 0.55),
         recover: Math.min(1, (e.recover ?? 0) / 0.35),
