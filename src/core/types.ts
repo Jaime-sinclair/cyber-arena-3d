@@ -1,7 +1,8 @@
 /** Shared types for the simulation, the view layer and the network protocol. */
-import type { EnemyKind } from './constants'
+import type { EnemyKind, GamePhase, PickupKind } from './constants'
+import type { CurriculumSnapshot } from './typing'
 
-export type { EnemyKind }
+export type { EnemyKind, GamePhase, PickupKind, CurriculumSnapshot }
 
 export interface InputState {
   /** Movement axes, each -1 | 0 | 1 (screen-space: x right, z down). */
@@ -33,7 +34,10 @@ export interface PlayerState {
   kz: number
   ang: number
   facing: number
-  lives: number
+  hp: number
+  maxHp: number
+  armor: number
+  maxArmor: number
   inv: number
   score: number
   kills: number
@@ -58,6 +62,19 @@ export interface Enemy {
   kind: EnemyKind
   x: number
   z: number
+  /** Persistent horizontal velocity for smooth steering/acceleration. */
+  vx: number
+  vz: number
+  /** Facing angle in radians (smoothly turned toward movement/target). */
+  ang: number
+  /** Deterministic flank direction (-1 or 1) for varied approach angles. */
+  flankSign: number
+  /** Timer until flanker re-evaluates its approach angle. */
+  flankTimer: number
+  /** Attack windup/telegraph timer (> 0 while preparing to fire). */
+  windup: number
+  /** Post-attack recovery timer (> 0 right after firing). */
+  recover: number
   /** Airborne height — launched by blasts (combat physics). */
   y: number
   vy: number
@@ -79,7 +96,7 @@ export interface Enemy {
 
 export interface Bullet { x: number; z: number; dx: number; dz: number; speed: number; life: number }
 export interface Shock { x: number; z: number; r: number }
-export interface Pickup { x: number; z: number; life: number }
+export interface Pickup { x: number; z: number; life: number; kind: PickupKind }
 export interface Bubble { x: number; z: number; r: number }
 
 /* ---------- Combat physics: dynamic props & ballistic shells ---------- */
@@ -120,7 +137,7 @@ export interface Mortar {
 }
 
 export type SimEvent =
-  | { t: 'kill'; id: number; x: number; z: number; kind: EnemyKind; by: number; combo: number; milestone: boolean
+  | { t: 'kill'; id: number; x: number; z: number; kind: EnemyKind; by: number; combo: number; milestone: boolean; speedKill?: boolean
       /** Ragdoll launch: impulse direction (normalized-ish), spin rate, lift. */
       dx?: number; dz?: number; spin?: number; vy?: number }
   | { t: 'hurt'; p: number; x: number; z: number }
@@ -129,8 +146,12 @@ export type SimEvent =
   | { t: 'boss'; hp: number; max: number }
   | { t: 'bossphase'; phase: number }
   | { t: 'seq'; id: number; seq: string; kind: EnemyKind }
-  | { t: 'pickup'; p: number; x: number; z: number }
-  | { t: 'shot'; x: number; z: number; kind: EnemyKind }
+  | { t: 'pickup'; p: number; x: number; z: number; kind?: PickupKind }
+  | { t: 'phase'; phase: GamePhase; nextWave: number; duration: number }
+  | { t: 'cp_hit'; progress: number }
+  | { t: 'cp_miss' }
+  | { t: 'shot'; id?: number; x: number; z: number; kind: EnemyKind }
+  | { t: 'windup'; id: number; x: number; z: number; kind: EnemyKind }
   | { t: 'shock'; x: number; z: number }
   | { t: 'blast'; x: number; z: number; r: number }
   | { t: 'mortar'; x: number; z: number; vx: number; vz: number; vy: number }
@@ -146,7 +167,10 @@ export interface ViewPlayer {
   z: number
   y: number
   ang: number
-  lives: number
+  hp: number
+  maxHp: number
+  armor: number
+  maxArmor: number
   inv: number
   score: number
   combo: number
@@ -164,6 +188,12 @@ export interface ViewEnemy {
   x: number
   z: number
   y: number
+  ang?: number
+  vx?: number
+  vz?: number
+  stag?: number
+  windup?: number
+  recover?: number
   ti: number
   seq: string
   hp: number
@@ -182,13 +212,28 @@ export interface ViewProp {
 
 export interface ViewBullet { x: number; z: number; dx: number; dz: number }
 export interface ViewShock { x: number; z: number; r: number }
-export interface ViewPickup { x: number; z: number }
+export interface ViewPickup { x: number; z: number; kind: PickupKind }
+
+export interface ViewCheckpoint {
+  x: number
+  z: number
+  radius: number
+  reached: boolean
+  phrase: string
+  progress: number
+  dist: number
+}
 
 export interface ViewModel {
   time: number
   wave: number
   kills: number
   over: 0 | 1 | 2 // 0 running, 1 won, 2 lost
+  phase?: GamePhase
+  intermissionT?: number
+  intermissionMax?: number
+  nextWave?: number
+  checkpoint?: ViewCheckpoint
   players: ViewPlayer[]
   enemies: ViewEnemy[]
   bullets: ViewBullet[]
@@ -200,6 +245,10 @@ export interface ViewModel {
   bossMax: number
   /** Which enemy the local player is locked onto (-1 = none). */
   lockId: number
+  /** Best candidate enemy to lock next when unlocked (-1 = none). */
+  candidateId?: number
+  /** Hybrid curriculum vocabulary mastery snapshot. */
+  curriculum?: CurriculumSnapshot
 }
 
 /* ---------- Network snapshots (compact, array-of-arrays) ---------- */
@@ -228,12 +277,20 @@ export interface Snapshot {
   es: SnapEnemy[]
   bs: [number, number, number, number][]
   ss: [number, number, number][]
-  pk: [number, number][]
+  pk: [number, number, number?][]
   bub: [number, number, number][]
   /** Dynamic combat-physics props (optional for protocol compatibility). */
   pr?: SnapProp[]
+  /** Player HP & Armor vitals: [hp, maxHp, armor, maxArmor] (optional for protocol compat). */
+  vit?: [number, number, number, number][]
+  /** Wave phase state (optional for protocol compatibility). */
+  ph?: GamePhase
+  pt?: number
+  nw?: number
+  /** Checkpoint state: [reached (0/1), activationProgress] (optional for protocol compat). */
+  cp?: [number, number]
   bh: number
   bmx: number
 }
 
-export const ENEMY_KIND_ORDER: EnemyKind[] = ['RUNNER', 'GRUNT', 'ELITE', 'BOSS']
+export const ENEMY_KIND_ORDER: EnemyKind[] = ['RUNNER', 'GRUNT', 'ELITE', 'BOSS', 'FLANKER']

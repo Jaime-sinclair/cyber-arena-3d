@@ -5,8 +5,8 @@
  * snapshots ~120ms behind live.
  */
 import { movePlayerBody } from '../core/sim'
-import { INTERP_DELAY, OBSTACLES } from '../core/constants'
-import type { Bubble, EnemyKind, InputState, SimEvent, Snapshot, ViewModel } from '../core/types'
+import { ARMOR_INITIAL, ARMOR_MAX, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, HP_MAX, INTERP_DELAY, OBSTACLES } from '../core/constants'
+import type { Bubble, EnemyKind, InputState, PickupKind, SimEvent, Snapshot, ViewModel } from '../core/types'
 import { ENEMY_KIND_ORDER, emptyInput } from '../core/types'
 import type { Transport } from './transport'
 
@@ -15,9 +15,10 @@ export class NetClient {
   private snaps: Snapshot[] = []
   private readonly seqs = new Map<number, { seq: string; kind: EnemyKind }>()
   private readonly self = {
-    id: 1, name: 'YOU', alive: true, x: 4, z: 0, y: 0, vy: 0, vx: 0, vz: 0, kx: 0, kz: 0, ang: 0, facing: 0,
-    lives: 3, inv: 0, score: 0, kills: 0, combo: 0, comboT: 0, bestCombo: 0,
-    correct: 0, wrong: 0, dashT: 0, dashCd: 0, dashDirX: 0, dashDirZ: 1,
+    id: 1, name: 'YOU', alive: true, x: 4.5, z: COMBAT_ANCHOR_Z, y: 0, vy: 0, vx: 0, vz: 0, kx: 0, kz: 0, ang: COMBAT_FACING, facing: COMBAT_FACING,
+    hp: HP_MAX, maxHp: HP_MAX, armor: ARMOR_INITIAL, maxArmor: ARMOR_MAX,
+    inv: 0, score: 0, kills: 0, combo: 0, comboT: 0, bestCombo: 0,
+    correct: 0, wrong: 0, dashT: 0, dashCd: 0, dashDirX: 0, dashDirZ: -1,
     moving: false, lockId: -1, slowed: false,
   }
   private lastSend = 0
@@ -99,7 +100,8 @@ export class NetClient {
   predict(dt: number, inp: InputState): void {
     const latest = this.snaps[this.snaps.length - 1]
     const bubbles: Bubble[] = latest ? latest.bub.map(([x, z, r]) => ({ x, z, r })) : []
-    movePlayerBody(this.self, inp, dt, { obstacles: OBSTACLES, bubbles, arena: 90 }, 0)
+    const moveInp = latest?.ph === 'INTERMISSION' ? inp : { ...inp, mx: 0, mz: 0 }
+    movePlayerBody(this.self, moveInp, dt, { obstacles: OBSTACLES, bubbles, arena: 90 }, 0)
   }
 
   /**
@@ -141,8 +143,12 @@ export class NetClient {
 
     const snapSelf = s1.ps[1] // newest authoritative self
     if (snapSelf) {
-      const [x, z, y, , lives, inv, score, combo, alive, correct, wrong, bestCombo, kills] = snapSelf
-      this.self.lives = lives
+      const [x, z, y, , hpVal, inv, score, combo, alive, correct, wrong, bestCombo, kills] = snapSelf
+      const vitSelf = s1.vit?.[1]
+      this.self.hp = vitSelf ? vitSelf[0] : hpVal
+      this.self.maxHp = vitSelf ? vitSelf[1] : HP_MAX
+      this.self.armor = vitSelf ? vitSelf[2] : 0
+      this.self.maxArmor = vitSelf ? vitSelf[3] : ARMOR_MAX
       this.self.inv = inv
       this.self.score = score
       this.self.combo = combo
@@ -172,6 +178,7 @@ export class NetClient {
 
     const partnerRaw = s0.ps[0]
     const partnerNew = s1.ps[0]
+    const vitPartner = s1.vit?.[0]
     const partner = partnerNew
       ? {
         id: 0,
@@ -179,7 +186,10 @@ export class NetClient {
         z: partnerRaw ? lerp(partnerRaw[1], partnerNew[1]) : partnerNew[1],
         y: partnerRaw ? lerp(partnerRaw[2], partnerNew[2]) : partnerNew[2],
         ang: partnerNew[3],
-        lives: partnerNew[4],
+        hp: vitPartner ? vitPartner[0] : partnerNew[4],
+        maxHp: vitPartner ? vitPartner[1] : HP_MAX,
+        armor: vitPartner ? vitPartner[2] : 0,
+        maxArmor: vitPartner ? vitPartner[3] : ARMOR_MAX,
         inv: partnerNew[5],
         score: partnerNew[6],
         combo: partnerNew[7],
@@ -192,15 +202,22 @@ export class NetClient {
       }
       : null
 
+    const prevById = new Map(s0.es.map(e => [e[0], e]))
+    const invSpan = span > 1e-4 ? 1 / span : 0
     const enemies = s1.es.flatMap(e => {
       const meta = this.seqs.get(e[0])
       if (!meta) return []
+      const prev = prevById.get(e[0])
+      const x = prev ? lerp(prev[2], e[2]) : e[2]
+      const z = prev ? lerp(prev[3], e[3]) : e[3]
+      const y = prev ? lerp(prev[7], e[7]) : e[7]
+      const vx = prev ? (e[2] - prev[2]) * invSpan : 0
+      const vz = prev ? (e[3] - prev[3]) * invSpan : 0
+      const ang = Math.hypot(vx, vz) > 0.6 ? Math.atan2(vx, vz) : undefined
       return [{
         id: e[0],
         kind: ENEMY_KIND_ORDER[e[1]] ?? 'GRUNT',
-        x: e[2],
-        z: e[3],
-        y: e[7],
+        x, z, y, vx, vz, ang,
         ti: e[4],
         seq: meta.seq,
         hp: e[5],
@@ -218,19 +235,41 @@ export class NetClient {
       rot: p[5],
     }))
 
+    const nw = s1.nw ?? s1.w + 1
+    const cp = s1.cp
     return {
       time: s1.tm,
       wave: s1.w,
       kills: s1.k,
       over: s1.ov,
+      phase: s1.ph ?? 'COMBAT',
+      intermissionT: s1.pt ?? 0,
+      nextWave: nw,
+      checkpoint: s1.ph === 'INTERMISSION' || s1.ph === 'ACTIVATING'
+        ? {
+          x: CHECKPOINT_X,
+          z: CHECKPOINT_Z,
+          radius: CHECKPOINT_RADIUS,
+          reached: (cp?.[0] ?? 0) === 1,
+          phrase: `WAVE ${nw}`,
+          progress: cp?.[1] ?? 0,
+          dist: Math.hypot(CHECKPOINT_X - this.self.x, CHECKPOINT_Z - this.self.z),
+        }
+        : undefined,
       players: [
-        { id: 1, x: this.self.x, z: this.self.z, y: this.self.y, ang: this.self.ang, lives: this.self.lives, inv: this.self.inv, score: this.self.score, combo: this.self.combo, alive: this.self.alive, moving: this.self.moving, dashing: this.self.dashT > 0, dashCd: this.self.dashCd, slowed: this.self.slowed, hurtFlash: 0 },
+        {
+          id: 1, x: this.self.x, z: this.self.z, y: this.self.y, ang: this.self.ang,
+          hp: this.self.hp, maxHp: this.self.maxHp, armor: this.self.armor, maxArmor: this.self.maxArmor,
+          inv: this.self.inv, score: this.self.score, combo: this.self.combo, alive: this.self.alive,
+          moving: this.self.moving, dashing: this.self.dashT > 0, dashCd: this.self.dashCd,
+          slowed: this.self.slowed, hurtFlash: 0,
+        },
         ...(partner ? [partner] : []),
       ],
       enemies,
       bullets: s1.bs.map(([x, z, dx, dz]) => ({ x, z, dx, dz })),
       shocks: s1.ss.map(([x, z, r]) => ({ x, z, r })),
-      pickups: s1.pk.map(([x, z]) => ({ x, z })),
+      pickups: s1.pk.map(([x, z, kindIdx]) => ({ x, z, kind: (kindIdx === 1 ? 'ARMOR' : 'HEALTH') as PickupKind })),
       bubbles: s1.bub.map(([x, z, r]) => ({ x, z, r })),
       props,
       bossHp: s1.bh,
@@ -241,8 +280,12 @@ export class NetClient {
 
   private emptyView(): ViewModel {
     return {
-      time: 0, wave: 1, kills: 0, over: 0,
-      players: [{ id: 1, x: this.self.x, z: this.self.z, y: 0, ang: 0, lives: 3, inv: 0, score: 0, combo: 0, alive: true, moving: false, dashing: false, dashCd: 0, slowed: false, hurtFlash: 0 }],
+      time: 0, wave: 1, kills: 0, over: 0, phase: 'COMBAT', intermissionT: 0, nextWave: 2,
+      players: [{
+        id: 1, x: this.self.x, z: this.self.z, y: 0, ang: this.self.ang,
+        hp: this.self.hp, maxHp: this.self.maxHp, armor: this.self.armor, maxArmor: this.self.maxArmor,
+        inv: 0, score: 0, combo: 0, alive: true, moving: false, dashing: false, dashCd: 0, slowed: false, hurtFlash: 0,
+      }],
       enemies: [], bullets: [], shocks: [], pickups: [], bubbles: [], props: [],
       bossHp: 0, bossMax: 0, lockId: -1,
     }

@@ -2,7 +2,7 @@
  * DOM HUD. Elements are built once and updated through dirty-checked
  * setters, so a 60fps update loop costs almost nothing.
  */
-import { LIVES_MAX } from '../core/constants'
+import { ARMOR_MAX, HP_MAX } from '../core/constants'
 import { formatClock, formatScore, rank } from '../core/stats'
 import type { ViewModel } from '../core/types'
 
@@ -15,11 +15,15 @@ function el(tag: string, cls?: string, text?: string): HTMLElement {
 
 export interface HudCallbacks {
   onPause(): void
+  onCycleCamera?: () => void
 }
 
 export class Hud {
   readonly root: HTMLElement
-  private readonly pips: HTMLElement[] = []
+  private readonly hpFill: HTMLElement
+  private readonly hpVal: HTMLElement
+  private readonly armorFill: HTMLElement
+  private readonly armorVal: HTMLElement
   private readonly timeEl: HTMLElement
   private readonly waveEl: HTMLElement
   private readonly scoreEl: HTMLElement
@@ -32,6 +36,7 @@ export class Hud {
   private readonly wpmEl: HTMLElement
   private readonly dashFill: HTMLElement
   private readonly targetEl: HTMLElement
+  private readonly tkPlate: HTMLElement
   private readonly bossBar: HTMLElement
   private readonly bossFill: HTMLElement
   private readonly partnerChip: HTMLElement
@@ -40,6 +45,27 @@ export class Hud {
   private readonly partnerLives: HTMLElement
   private readonly modeEl: HTMLElement
   private readonly seedEl: HTMLElement
+  private readonly camChip: HTMLButtonElement
+  private readonly currLevelEl: HTMLElement
+  private readonly currDiffEl: HTMLElement
+  private readonly currMasteredEl: HTMLElement
+  private readonly currRemainEl: HTMLElement
+  private readonly currAccEl: HTMLElement
+  private readonly currFill: HTMLElement
+  private readonly metersEl: HTMLElement
+  private readonly statsEl: HTMLElement
+  private readonly currPanel: HTMLElement
+  private readonly hintEl: HTMLElement
+  private readonly interBanner: HTMLElement
+  private readonly interTimerEl: HTMLElement
+  private readonly interMetaEl: HTMLElement
+  private readonly interArrowEl: HTMLElement
+  private readonly interDirText: HTMLElement
+  private readonly cpPrompt: HTMLElement
+  private readonly cpPhraseEl: HTMLElement
+  private readonly cpFill: HTMLElement
+  private cpErrTimer = 0
+  private cpStateKey = ''
   private cache = new Map<string, string>()
   private partnerVisible = false
 
@@ -48,17 +74,26 @@ export class Hud {
     this.root.id = 'hud'
     this.root.style.display = 'none'
 
-    // Top-left: armor plates
+    // Top-left: Health & Armor Shield bars + Sprint
     const tl = el('div', 'u p hud-tl')
-    tl.append(el('span', 'hud-label', 'ARMOR'))
-    const pips = el('div', 'pips')
-    for (let i = 0; i < LIVES_MAX; i++) {
-      const p = el('i')
-      this.pips.push(p)
-      pips.append(p)
-    }
-    tl.append(pips)
-    // Top-left second row: sprint
+    const hpRow = el('div', 'vital-row')
+    hpRow.append(el('span', 'hud-label', 'HP'))
+    this.hpVal = el('span', 'vital-val', `${HP_MAX}/${HP_MAX}`)
+    hpRow.append(this.hpVal)
+    this.hpFill = el('i')
+    const hpBar = el('div', 'vital-bar hp')
+    hpBar.append(this.hpFill)
+    tl.append(hpRow, hpBar)
+
+    const armRow = el('div', 'vital-row')
+    armRow.append(el('span', 'hud-label', 'ARMOR'))
+    this.armorVal = el('span', 'vital-val', `5/${ARMOR_MAX}`)
+    armRow.append(this.armorVal)
+    this.armorFill = el('i')
+    const armBar = el('div', 'vital-bar armor')
+    armBar.append(this.armorFill)
+    tl.append(armRow, armBar)
+
     const dash = el('div', 'dash-row')
     dash.append(el('span', 'hud-label', 'SPRINT'))
     this.dashFill = el('i')
@@ -109,9 +144,11 @@ export class Hud {
     ob.append(this.overclockFill)
     oc.append(ob)
     meters.append(threat, oc)
+    this.metersEl = meters
 
     // Left rail: run stats
     const st = el('div', 'u runstats')
+    this.statsEl = st
     this.killsEl = el('b', '', '0')
     this.wpmEl = el('b', '', '0')
     st.append(el('span', '', 'KILLS '), this.killsEl, el('br'), el('span', '', 'WPM/ACC '), this.wpmEl)
@@ -124,6 +161,36 @@ export class Hud {
     this.partnerLives = el('span', 'partner-lives', '')
     this.partnerChip.append(this.partnerName, this.partnerScore, this.partnerLives)
 
+    // Right rail: curriculum progression placard
+    const curr = el('div', 'u p curr-panel')
+    this.currPanel = curr
+    const currHead = el('div', 'curr-head')
+    currHead.append(el('span', 'hud-label', 'CURRICULUM'))
+    this.currLevelEl = el('b', 'curr-level', 'BEGINNER')
+    currHead.append(this.currLevelEl)
+    this.currDiffEl = el('div', 'curr-diff', 'HOME ROW · 3–4 CH')
+    const currBar = el('div', 'curr-bar')
+    this.currFill = el('i')
+    currBar.append(this.currFill)
+    const currStats = el('div', 'curr-stats')
+    this.currMasteredEl = el('b', '', '0')
+    this.currRemainEl = el('b', '', '0')
+    this.currAccEl = el('b', '', '100%')
+    currStats.append(
+      el('span', '', 'MASTERED '), this.currMasteredEl,
+      el('span', '', ' · LEFT '), this.currRemainEl,
+      el('br'),
+      el('span', '', 'VOCAB ACC '), this.currAccEl,
+    )
+    curr.append(currHead, this.currDiffEl, currBar, currStats)
+
+    // Camera mode chip (clickable + Tab)
+    this.camChip = document.createElement('button')
+    this.camChip.className = 'u p cam-chip'
+    this.camChip.type = 'button'
+    this.camChip.textContent = 'CAM · STANDARD [TAB]'
+    this.camChip.addEventListener('click', () => cb.onCycleCamera?.())
+
     // Mode / seed chip
     const modeChip = el('div', 'u p mode-chip')
     this.modeEl = el('span', '', '')
@@ -131,22 +198,49 @@ export class Hud {
     modeChip.append(this.modeEl, this.seedEl)
 
     // Next-key plate
-    const tk = el('div', 'u p tk-plate')
+    this.tkPlate = el('div', 'u p tk-plate')
     this.targetEl = el('b', '', '-')
-    tk.append(this.targetEl, el('small', '', 'NEXT KEY'))
+    this.tkPlate.append(this.targetEl, el('small', '', 'NEXT KEY'))
+
+    // Intermission recovery timer + directional checkpoint tracker (hidden during combat)
+    this.interBanner = el('div', 'u p inter-banner')
+    this.interBanner.style.display = 'none'
+    this.interTimerEl = el('b', 'inter-timer', 'RECOVERY 25S')
+    this.interMetaEl = el('span', 'inter-meta', 'COLLECT HEALTH & ARMOR')
+    const cpNav = el('div', 'inter-nav')
+    this.interArrowEl = el('span', 'inter-arrow', '▲')
+    this.interDirText = el('span', 'inter-dir', 'CHECKPOINT 80M')
+    cpNav.append(this.interArrowEl, this.interDirText)
+    this.interBanner.append(this.interTimerEl, this.interMetaEl, cpNav)
+
+    // Checkpoint type-to-activate terminal overlay (hidden until checkpoint reached)
+    this.cpPrompt = el('div', 'u p cp-prompt')
+    this.cpPrompt.style.display = 'none'
+    this.cpPrompt.append(el('span', 'cp-head', 'NEXT WAVE READY'))
+    this.cpPhraseEl = el('div', 'cp-phrase')
+    const cpBar = el('div', 'cp-bar')
+    this.cpFill = el('i')
+    cpBar.append(this.cpFill)
+    this.cpPrompt.append(this.cpPhraseEl, cpBar, el('small', 'cp-sub', 'ACTIVATE COMBAT SEQUENCE'))
 
     // Status line + controls hint
     const bottom = el('div', 'u hud-bottom')
     this.statusEl = el('div', 'p status', 'RANGE HOT')
-    const hint = el('div', 'p hint', 'HOME ROW ANCHORED · KEEP F/J ON YOUR INDEXES · SPACE JUMP · SHIFT SPRINT · ESC PAUSE')
+    const hint = el('div', 'p hint', 'HOME ROW ANCHORED · SPACE JUMP · SHIFT SPRINT · TAB CAMERA · ESC PAUSE')
+    this.hintEl = hint
     bottom.append(this.statusEl, hint)
 
     const pauseBtn = el('button', 'u pause-btn', 'II')
     pauseBtn.setAttribute('aria-label', 'Pause')
     pauseBtn.addEventListener('click', cb.onPause)
 
-    this.root.append(tl, tc, tr, this.bossBar, this.comboWrap, meters, st, this.partnerChip, modeChip, tk, bottom, pauseBtn)
+    this.root.append(tl, tc, tr, this.bossBar, this.interBanner, this.comboWrap, meters, st, this.partnerChip, curr, this.camChip, modeChip, this.tkPlate, this.cpPrompt, bottom, pauseBtn)
     parent.append(this.root)
+  }
+
+  flashCheckpointError(): void {
+    this.cpErrTimer = performance.now() + 340
+    this.cpPrompt.classList.add('err')
   }
 
   private set(node: HTMLElement, key: string, value: string): void {
@@ -170,10 +264,21 @@ export class Hud {
     this.set(this.partnerName, 'pname', name)
   }
 
+  setCameraMode(label: string): void {
+    this.set(this.camChip, 'cam', `CAM · ${label} [TAB]`)
+  }
+
   update(vm: ViewModel, threat: number, wpmVal: number, accVal: number): void {
     const p = vm.players[0]
     if (p) {
-      this.pips.forEach((pip, i) => pip.classList.toggle('on', i < p.lives))
+      const hpPct = Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100))
+      const armPct = Math.max(0, Math.min(100, (p.armor / p.maxArmor) * 100))
+      this.set(this.hpVal, 'hpv', `${p.hp}/${p.maxHp}`)
+      this.hpFill.style.width = `${hpPct}%`
+      this.hpFill.classList.toggle('low', p.hp <= 6)
+      this.hpFill.classList.toggle('mid', p.hp > 6 && p.hp <= 12)
+      this.set(this.armorVal, 'armv', `${p.armor}/${p.maxArmor}`)
+      this.armorFill.style.width = `${armPct}%`
       this.set(this.scoreEl, 'score', formatScore(p.score))
       const combo = p.combo
       this.set(this.comboEl, 'combo', `${combo}x`)
@@ -191,28 +296,105 @@ export class Hud {
     this.bossBar.style.display = boss ? 'block' : 'none'
     if (boss) this.bossFill.style.width = `${Math.max(0, vm.bossHp / vm.bossMax) * 100}%`
 
-    // Target key: locked enemy, else nearest.
+    // Phase-adaptive HUD: combat clutter de-emphasizes during exploration intermission.
+    const phase = vm.phase ?? 'COMBAT'
+    const intermission = phase === 'INTERMISSION'
+    const activating = phase === 'ACTIVATING'
+    const cp = vm.checkpoint
+    this.tkPlate.style.display = intermission || activating ? 'none' : 'block'
+    this.comboWrap.classList.toggle('dim', intermission || activating)
+    this.metersEl.classList.toggle('dim', intermission || activating)
+    this.statsEl.classList.toggle('dim', intermission || activating)
+    this.currPanel.classList.toggle('dim', intermission || activating)
+
+    this.interBanner.style.display = intermission ? 'flex' : 'none'
+    if (intermission) {
+      const rem = Math.max(0, Math.ceil(vm.intermissionT ?? 0))
+      this.set(this.interTimerEl, 'itmr', `RECOVERY WINDOW ${rem}S`)
+      this.interBanner.classList.toggle('warn', rem <= 10 && rem > 5)
+      this.interBanner.classList.toggle('danger', rem <= 5)
+      const hpPk = vm.pickups.filter(x => x.kind === 'HEALTH').length
+      const armPk = vm.pickups.filter(x => x.kind === 'ARMOR').length
+      this.set(this.interMetaEl, 'imeta', `PICKUPS: ${hpPk} MED · ${armPk} ARMOR`)
+      if (cp && p) {
+        const dx = cp.x - p.x
+        const dz = cp.z - p.z
+        const angDeg = Math.round((Math.atan2(dx, -dz) * 180) / Math.PI)
+        this.interArrowEl.style.transform = `rotate(${angDeg}deg)`
+        this.interBanner.classList.toggle('ready', cp.reached)
+        this.set(this.interDirText, 'idir', cp.reached ? 'CHECKPOINT REACHED' : `CHECKPOINT · ${Math.round(cp.dist)}M`)
+      }
+    }
+
+    const showCpPrompt = intermission && !!cp?.reached
+    this.cpPrompt.style.display = showCpPrompt ? 'flex' : 'none'
+    if (showCpPrompt && cp) {
+      if (this.cpErrTimer > 0 && performance.now() > this.cpErrTimer) {
+        this.cpErrTimer = 0
+        this.cpPrompt.classList.remove('err')
+      }
+      const key = `${cp.phrase}|${cp.progress}`
+      if (key !== this.cpStateKey) {
+        this.cpStateKey = key
+        this.cpPhraseEl.textContent = 'TYPE: '
+        for (let i = 0; i < cp.phrase.length; i++) {
+          const sp = document.createElement('span')
+          const ch = cp.phrase[i]!
+          sp.textContent = ch === ' ' ? '␣' : ch
+          if (i < cp.progress) sp.className = 'ch-done'
+          else if (i === cp.progress) sp.className = 'ch-cur'
+          else sp.className = 'ch-todo'
+          this.cpPhraseEl.appendChild(sp)
+        }
+        const pct = cp.phrase.length > 0 ? Math.round((cp.progress / cp.phrase.length) * 100) : 0
+        this.cpFill.style.width = `${pct}%`
+      }
+    } else {
+      this.cpErrTimer = 0
+      this.cpPrompt.classList.remove('err')
+    }
+
     const lock = vm.enemies.find(e => e.id === vm.lockId)
-    const target = lock ?? vm.enemies[0]
+    const cand = vm.candidateId !== undefined && vm.candidateId >= 0 ? vm.enemies.find(e => e.id === vm.candidateId) : undefined
+    const target = lock ?? cand ?? vm.enemies[0]
     const ch = target ? (target.seq[target.ti] ?? '-') : '-'
     this.set(this.targetEl, 'tk', ch === ' ' ? '␣' : ch)
+    this.tkPlate.classList.toggle('locked', !!lock)
+
+    if (vm.curriculum) {
+      const c = vm.curriculum
+      this.set(this.currLevelEl, 'clevel', c.level)
+      this.set(this.currDiffEl, 'cdiff', c.difficultyLabel)
+      this.set(this.currMasteredEl, 'cmast', String(c.masteredCount))
+      this.set(this.currRemainEl, 'crem', String(c.remainingInLevel))
+      this.set(this.currAccEl, 'cacc', `${c.accuracy}%`)
+      this.currFill.style.width = `${Math.round(c.levelProgress * 100)}%`
+    }
+
+    this.set(this.hintEl, 'hint', intermission
+      ? 'ARROW KEYS MOVE · SPACE JUMP · SHIFT SPRINT · REACH CHECKPOINT'
+      : 'HOME ROW ANCHORED · SPACE JUMP · SHIFT SPRINT · TAB CAMERA · ESC PAUSE')
 
     const status = vm.over === 1
       ? 'RANGE CLEAR'
       : vm.over === 2
         ? 'OPERATOR DOWN'
-        : (p?.combo ?? 0) >= 7
-          ? `ADRENALINE RUSH ${p!.combo}x`
-          : vm.wave === 2
-            ? 'GUNNERS: MULTI-LETTER WORDS'
-            : vm.wave === 3
-              ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
-              : 'RANGE HOT'
+        : activating
+          ? `DEPLOYING WAVE ${vm.nextWave ?? vm.wave + 1}…`
+          : intermission
+            ? (cp?.reached ? `TYPE "${cp.phrase}" TO ACTIVATE` : `EXPLORE ARENA · REACH CHECKPOINT (${Math.ceil(vm.intermissionT ?? 0)}S)`)
+            : (p?.combo ?? 0) >= 7
+              ? `ADRENALINE RUSH ${p!.combo}x`
+              : vm.wave === 2
+                ? 'GUNNERS: MULTI-LETTER WORDS'
+                : vm.wave === 3
+                  ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
+                  : 'RANGE HOT'
     this.set(this.statusEl, 'status', status)
 
     if (this.partnerVisible && vm.players[1]) {
       this.set(this.partnerScore, 'pscore', formatScore(vm.players[1].score))
-      this.set(this.partnerLives, 'plives', `${vm.players[1].lives} ARMOR`)
+      this.set(this.partnerLives, 'plives', `${vm.players[1].hp} HP · ${vm.players[1].armor} SHD`)
     }
   }
 

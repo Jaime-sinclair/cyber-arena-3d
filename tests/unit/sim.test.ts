@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Sim, pickKind } from '../../src/core/sim'
-import { KEYS, KINDS } from '../../src/core/constants'
+import { CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, KEYS, KINDS, OBSTACLES } from '../../src/core/constants'
 import { emptyInput } from '../../src/core/types'
 import { RNG } from '../../src/core/rng'
 
@@ -200,5 +200,213 @@ describe('determinism', () => {
     }
     expect(run('det-1')).toBe(run('det-1'))
     expect(run('det-1')).not.toBe(run('det-2'))
+  })
+})
+
+describe('ai & steering', () => {
+  it('spawns enemies outside obstacles and maintains non-overlapping separation', () => {
+    const sim = new Sim({ seed: 'ai-safe', playerCount: 1 })
+    drive(sim, 3)
+    for (const e of sim.enemies) {
+      const r = KINDS[e.kind].radius * 0.6
+      const insideObstacle = OBSTACLES.some(
+        o => e.x > o.x - o.hw - r && e.x < o.x + o.hw + r && e.z > o.z - o.hd - r && e.z < o.z + o.hd + r,
+      )
+      expect(insideObstacle).toBe(false)
+    }
+    drive(sim, 120)
+    for (let i = 0; i < sim.enemies.length; i++) {
+      for (let j = i + 1; j < sim.enemies.length; j++) {
+        const a = sim.enemies[i]!
+        const b = sim.enemies[j]!
+        const d = Math.hypot(a.x - b.x, a.z - b.z)
+        expect(d).toBeGreaterThan((KINDS[a.kind].radius + KINDS[b.kind].radius) * 0.7)
+      }
+    }
+  })
+
+  it('elites telegraph shots with a windup event before firing', () => {
+    const sim = new Sim({ seed: 'ai-windup', playerCount: 1 })
+    drive(sim, 3)
+    sim.debugAddKills(50)
+    drive(sim, 2)
+    for (const e of [...sim.enemies]) {
+      while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+    }
+    sim.events.length = 0
+    // Keep player alive & invulnerable-checked by stepping 6 seconds so an elite winds up and shoots.
+    for (let i = 0; i < 360; i++) {
+      sim.players[0]!.hp = 20
+      sim.players[0]!.armor = 5
+      sim.step(1 / 60, [emptyInput()])
+    }
+    const windups = sim.events.filter(e => e.t === 'windup')
+    const shots = sim.events.filter(e => e.t === 'shot')
+    expect(windups.length).toBeGreaterThan(0)
+    expect(shots.length).toBeGreaterThan(0)
+  })
+
+  it('maintains stable target lock without jumping mid-word and clears invalid locks', () => {
+    const sim = new Sim({ seed: 'lock-stable', playerCount: 1 })
+    drive(sim, 5)
+    expect(sim.enemies.length).toBeGreaterThanOrEqual(2)
+    const a = sim.enemies[0]!
+    const b = sim.enemies[1]!
+    // Lock onto enemy a with its first letter.
+    expect(sim.debugTypeAt(0, a.seq[0]!, a.id)).toBe('advance')
+    expect(sim.players[0]!.lockId).toBe(a.id)
+
+    // Pressing a different enemy's letter (that doesn't match a.seq[1]) must miss, NOT switch to b.
+    const wrongForA = KEYS.find(k => k !== a.seq[1] && k === b.seq[0]) ?? KEYS.find(k => k !== a.seq[1])!
+    expect(sim.typeKey(0, wrongForA)).toBe('miss')
+    expect(sim.players[0]!.lockId).toBe(-1)
+    expect(b.ti).toBe(0)
+
+    // Re-lock onto a, then remove a externally (invalid target) -> lock clears cleanly.
+    expect(sim.debugTypeAt(0, a.seq[0]!, a.id)).toBe('advance')
+    expect(sim.players[0]!.lockId).toBe(a.id)
+    sim.enemies.splice(sim.enemies.indexOf(a), 1)
+    expect(sim.bestTargetId(0)).not.toBe(a.id)
+    const next = sim.enemies[0]!
+    expect(sim.typeKey(0, next.seq[0]!)).toBe('advance')
+    expect(sim.players[0]!.lockId).toBe(next.id)
+  })
+
+  it('cycles standby candidate only when unlocked', () => {
+    const sim = new Sim({ seed: 'cand-cycle', playerCount: 1 })
+    drive(sim, 5)
+    expect(sim.enemies.length).toBeGreaterThanOrEqual(2)
+    const first = sim.bestTargetId(0)
+    const second = sim.cycleCandidate(0)
+    expect(second).not.toBe(first)
+    // Lock onto first enemy, then cycleCandidate must NOT switch away from active lock.
+    const e0 = sim.enemies[0]!
+    sim.debugTypeAt(0, e0.seq[0]!, e0.id)
+    expect(sim.cycleCandidate(0)).toBe(e0.id)
+  })
+
+  it('positions players in forward-facing combat stance and spawns enemies ahead', () => {
+    const sim = new Sim({ seed: 'forward-stance', playerCount: 1 })
+    const p = sim.players[0]!
+    expect(p.z).toBe(COMBAT_ANCHOR_Z)
+    expect(p.ang).toBeCloseTo(COMBAT_FACING, 5)
+    drive(sim, 3)
+    expect(sim.enemies.length).toBeGreaterThan(0)
+    for (const e of sim.enemies) {
+      expect(e.z).toBeLessThan(COMBAT_ANCHOR_Z)
+    }
+  })
+
+  it('absorbs damage with Armor before Health (HP = 20) and unlocks exploration during intermission', () => {
+    const sim = new Sim({ seed: 'hp-armor-phase', playerCount: 1 })
+    const p = sim.players[0]!
+    expect(p.hp).toBe(20)
+    expect(p.maxHp).toBe(20)
+    expect(p.armor).toBe(5)
+    expect(sim.phase).toBe('COMBAT')
+
+    // Arrow key movement is locked during active combat.
+    const startZ = p.z
+    sim.step(1 / 60, [{ mx: 0, mz: -1, jump: false, dash: false, key: null }])
+    expect(p.z).toBe(startZ)
+
+    // Clear 50 kills minus 1 remaining enemy, then kill the last enemy to enter INTERMISSION.
+    drive(sim, 3)
+    sim.kills = 49
+    for (let i = sim.enemies.length - 1; i > 0; i--) {
+      sim.enemies.splice(i, 1)
+    }
+    const last = sim.enemies[0]!
+    sim.pendingWave = 2
+    while (sim.enemies.includes(last)) sim.debugTypeAt(0, last.seq[last.ti]!, last.id)
+    drive(sim, 1)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.pickups.some(pk => pk.kind === 'HEALTH')).toBe(true)
+    expect(sim.pickups.some(pk => pk.kind === 'ARMOR')).toBe(true)
+
+    // Arrow keys move the player during INTERMISSION.
+    const zBefore = p.z
+    for (let i = 0; i < 20; i++) {
+      sim.step(1 / 60, [{ mx: 0, mz: -1, jump: false, dash: false, key: null }])
+    }
+    expect(p.z).toBeLessThan(zBefore - 2)
+
+    // Pickups restore Armor and Health cleanly.
+    p.armor = 0
+    p.hp = 12
+    const hpDrop = sim.pickups.find(pk => pk.kind === 'HEALTH')!
+    const armDrop = sim.pickups.find(pk => pk.kind === 'ARMOR')!
+    p.x = hpDrop.x
+    p.z = hpDrop.z
+    drive(sim, 1)
+    expect(p.hp).toBe(18)
+    p.x = armDrop.x
+    p.z = armDrop.z
+    drive(sim, 1)
+    expect(p.armor).toBe(5)
+  })
+
+  it('absorbs incoming damage with Armor before Health', () => {
+    const sim = new Sim({ seed: 'armor-absorb', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 2)
+    // Park an enemy directly in contact with player: hit 1 drains Armor (5 -> 0), HP remains 20.
+    const e1 = sim.enemies[0]!
+    e1.x = p.x
+    e1.z = p.z
+    e1.y = 0
+    drive(sim, 1)
+    expect(p.armor).toBe(0)
+    expect(p.hp).toBe(20)
+    // Wait out invulnerability, hit 2 reduces HP (20 -> 15).
+    p.inv = 0
+    const e2 = sim.enemies[0]!
+    e2.x = p.x
+    e2.z = p.z
+    e2.y = 0
+    drive(sim, 1)
+    expect(p.hp).toBe(15)
+  })
+
+  it('activates next wave via checkpoint typing cleanly without polluting combat stats', () => {
+    const sim = new Sim({ seed: 'cp-activate', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+    const correctBefore = p.correct
+    const wrongBefore = p.wrong
+
+    sim.debugEnterIntermission(2)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.atCheckpoint()).toBe(false)
+
+    // Typing away from checkpoint must be ignored.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'W' }])
+    expect(sim.activationProgress).toBe(0)
+
+    // Move player to checkpoint terminal.
+    p.x = CHECKPOINT_X
+    p.z = CHECKPOINT_Z
+    expect(sim.atCheckpoint()).toBe(true)
+
+    // Mistyping resets checkpoint sequence ONLY — must never count as a combat miss.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'Z' }])
+    expect(sim.activationProgress).toBe(0)
+    expect(p.wrong).toBe(wrongBefore)
+
+    // Type "WAVE2" (auto-skipping space cleanly) -> enters ACTIVATING then returns to COMBAT Wave 2.
+    for (const ch of ['W', 'A', 'V', 'E', '2']) {
+      sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+    }
+    expect(sim.phase).toBe('ACTIVATING')
+    expect(p.correct).toBe(correctBefore)
+    expect(p.wrong).toBe(wrongBefore)
+
+    // Finish the cinematic transition (~1.1s).
+    drive(sim, 80)
+    expect(sim.phase).toBe('COMBAT')
+    expect(sim.wave).toBe(2)
+    expect(p.z).toBe(COMBAT_ANCHOR_Z)
+    expect(p.ang).toBeCloseTo(COMBAT_FACING, 5)
+    expect(sim.enemies.length).toBeGreaterThan(0)
   })
 })

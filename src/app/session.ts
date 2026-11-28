@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import {
-  FIXED_DT, KEYS, KILL_MSGS, KINDS,
+  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS,
 } from '../core/constants'
 import { Sim } from '../core/sim'
 import { randomCode } from '../core/rng'
@@ -95,7 +95,14 @@ export class Session {
   private jumpQueued = false
   private dashQueued = false
   private lockFeedbackId = -1
+  private manualCandidateId = -1
   private fireFlashT = 0
+  private localAng = Math.PI
+  private lockLookTarget: { x: number; z: number } | null = null
+  private readonly checkpointGroup: THREE.Group
+  private readonly checkpointRingMat: THREE.MeshBasicMaterial
+  private readonly checkpointBeamMat: THREE.MeshBasicMaterial
+  private readonly checkpointRings: THREE.Mesh[] = []
 
   private frameMsEma = 16
   private qualityChecked = false
@@ -113,7 +120,7 @@ export class Session {
 
     cfg.renderer.scene.clear()
     this.world = new World(cfg.renderer.scene)
-    this.labels = new LabelSystem(cfg.renderer.scene)
+    this.labels = new LabelSystem(cfg.fxLayer.parentElement ?? document.body)
     this.vfx = new VFX(cfg.renderer.scene, {
       fxLayer: cfg.fxLayer,
       speedlinesEl: cfg.speedlinesEl,
@@ -121,9 +128,38 @@ export class Session {
       shakeEnabled: () => cfg.settings.shake,
     })
     this.screens = new OverlayScreens(cfg.fxLayer.parentElement ?? document.body)
-    this.hud = new Hud(cfg.fxLayer.parentElement ?? document.body, { onPause: () => this.togglePause() })
+    this.hud = new Hud(cfg.fxLayer.parentElement ?? document.body, {
+      onPause: () => this.togglePause(),
+      onCycleCamera: () => this.cycleCamera(),
+    })
     this.propFx = new PropRenderer(cfg.renderer.scene, (x, y, z, color, n, power) =>
       this.vfx.sparkBurst(x, y, z, color, n, power))
+
+    // Futuristic holographic checkpoint terminal (shown only during wave intermission).
+    this.checkpointGroup = new THREE.Group()
+    this.checkpointGroup.position.set(CHECKPOINT_X, 0, CHECKPOINT_Z)
+    this.checkpointGroup.visible = false
+    const padBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(CHECKPOINT_RADIUS * 0.72, CHECKPOINT_RADIUS * 0.84, 0.35, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0e1826, roughness: 0.35, metalness: 0.78 }),
+    )
+    padBase.position.y = 0.18
+    this.checkpointRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    this.checkpointBeamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+    const perimeterRing = new THREE.Mesh(new THREE.RingGeometry(CHECKPOINT_RADIUS - 0.35, CHECKPOINT_RADIUS, 48), this.checkpointRingMat)
+    perimeterRing.rotation.x = -Math.PI / 2
+    perimeterRing.position.y = 0.12
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.2, 16, 20, 1, true), this.checkpointBeamMat)
+    beam.position.y = 8
+    const holo1 = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.1, 8, 32), this.checkpointRingMat)
+    holo1.position.y = 4.2
+    holo1.rotation.x = Math.PI * 0.35
+    const holo2 = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.08, 8, 32), this.checkpointRingMat)
+    holo2.position.y = 6.2
+    holo2.rotation.y = Math.PI * 0.25
+    this.checkpointRings.push(holo1, holo2)
+    this.checkpointGroup.add(padBase, perimeterRing, beam, holo1, holo2)
+    cfg.renderer.scene.add(this.checkpointGroup)
 
     // Player actors.
     const playerCount = this.host || this.client ? 2 : 1
@@ -178,17 +214,36 @@ export class Session {
     const k = e.key.toLowerCase()
     if (k in { arrowup: 1, arrowdown: 1, arrowleft: 1, arrowright: 1 }) {
       e.preventDefault()
-      if (!this.paused) this.screens.toast('HOME ROW ANCHORED — MOVEMENT IS AUTOMATIC', 'info')
+      if (!this.paused && this.lastVM?.phase === 'INTERMISSION') {
+        this.held.add(k)
+      } else if (!this.paused) {
+        this.screens.toast('HOME ROW ANCHORED — MOVEMENT IS AUTOMATIC', 'info')
+      }
       return
     }
     if (k === ' ') {
       e.preventDefault()
       if (this.paused) return
-      this.jumpQueued = true
+      const cp = this.lastVM?.checkpoint
+      if (this.lastVM?.phase === 'INTERMISSION' && cp?.reached && cp.phrase[cp.progress] === ' ') {
+        this.pendingKey = ' '
+      } else {
+        this.jumpQueued = true
+      }
       return
     }
     if (e.key === 'Shift') {
       if (!this.paused) this.dashQueued = true
+      return
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      if (!this.paused) this.cycleCamera()
+      return
+    }
+    if (e.code === 'Backquote' || e.key === 'Enter') {
+      e.preventDefault()
+      if (!this.paused) this.cycleTarget()
       return
     }
     if (e.key === 'Escape') {
@@ -196,10 +251,41 @@ export class Session {
       return
     }
     const ch = e.key.length === 1 ? e.key.toUpperCase() : ''
-    if (!ch || !KEYS.includes(ch)) return
-    if (this.paused) return
+    if (!ch) return
+    if (this.paused || this.lastVM?.phase === 'ACTIVATING') return
+    if (this.lastVM?.phase === 'INTERMISSION') {
+      if (this.lastVM.checkpoint?.reached && /^[A-Z0-9]$/.test(ch)) {
+        this.pendingKey = ch
+      }
+      return
+    }
+    if (!KEYS.includes(ch)) return
     this.pendingKey = ch
     this.predictFireFeedback(ch)
+  }
+
+  private cycleTarget(): void {
+    const vm = this.lastVM
+    if (!vm || vm.enemies.length <= 1) return
+    // Never switch away from an active typing lock.
+    if (vm.lockId >= 0 || this.lockFeedbackId >= 0) return
+    if (this.sim) {
+      this.manualCandidateId = this.sim.cycleCandidate(this.localId)
+    } else if (this.host) {
+      this.manualCandidateId = this.host.sim.cycleCandidate(this.localId)
+    } else {
+      const idx = vm.enemies.findIndex(e => e.id === (this.manualCandidateId >= 0 ? this.manualCandidateId : (vm.candidateId ?? -1)))
+      this.manualCandidateId = vm.enemies[(idx + 1) % vm.enemies.length]!.id
+    }
+    this.cfg.audio.sfx('ui')
+  }
+
+  private cycleCamera(): void {
+    this.vfx.cycleCameraMode()
+    const label = this.vfx.cameraModeLabel()
+    this.hud.setCameraMode(label)
+    this.cfg.audio.sfx('ui')
+    this.screens.toast(`CAMERA: ${label}`, 'info')
   }
 
   private onKeyUp(e: KeyboardEvent): void {
@@ -227,18 +313,27 @@ export class Session {
     return inp
   }
 
-  /** Instant local feedback for typing: beam + sfx before the tick lands. */
+  /** Instant local feedback for typing: lock-preserving beam + sfx before the tick lands. */
   private predictFireFeedback(ch: string): void {
     const vm = this.lastVM
     if (!vm) return
-    const lock = vm.enemies.find(e => e.id === this.lockFeedbackId)
-    let target = lock && lock.seq[lock.ti] === ch ? lock : null
-    if (!target) {
-      let bd = Infinity
+    const activeId = vm.lockId >= 0 ? vm.lockId : this.lockFeedbackId
+    const lock = activeId >= 0 ? vm.enemies.find(e => e.id === activeId) : undefined
+    let target = null as (typeof vm.enemies)[number] | null
+    if (lock) {
+      // Strictly never switch mid-sequence while locked onto a live enemy.
+      target = lock.seq[lock.ti] === ch ? lock : null
+    } else {
+      const p0 = vm.players[0]
+      if (!p0) return
+      let bestScore = Infinity
       for (const e of vm.enemies) {
         if (e.seq[e.ti] !== ch) continue
-        const d = Math.hypot(e.x - vm.players[0]!.x, e.z - vm.players[0]!.z)
-        if (d < bd) { bd = d; target = e }
+        const d = Math.hypot(e.x - p0.x, e.z - p0.z)
+        const threat = ((e.windup ?? 0) > 0 ? 18 : 0) + (e.kind === 'ELITE' ? 6 : e.kind === 'RUNNER' ? 4 : e.kind === 'FLANKER' ? 3 : 0)
+        const lower = e.z > p0.z + 6 ? 4 : 0
+        const s = d - threat - (e.ti > 0 ? 8 : 0) - lower
+        if (s < bestScore) { bestScore = s; target = e }
       }
     }
     if (!target) {
@@ -249,11 +344,14 @@ export class Session {
     }
     this.lockFeedbackId = target.id
     this.fireFlashT = 0.4
-    this.cfg.audio.sfx('step')
+    this.cfg.audio.hitKey((vm.players[0]?.combo ?? 0) + 1)
     this.playerActors[this.localId]?.shoot()
+    this.enemies.get(target.id)?.actor.hit()
     const from = this.playerActors[this.localId]?.muzzle() ?? new THREE.Vector3()
-    this.vfx.showBeam(from, new THREE.Vector3(target.x, KINDS[target.kind].scale * 5, target.z), 0.12)
-    this.vfx.sparkBurst(target.x, 3, target.z, 0xffd9a0, 10, 1)
+    const hitY = KINDS[target.kind].scale * 4.5
+    this.vfx.showBeam(from, new THREE.Vector3(target.x, hitY, target.z), 0.1)
+    this.vfx.impactFlash(target.x, hitY, target.z, 0xffd9a0, 1.3, 0.11)
+    this.vfx.sparkBurst(target.x, hitY * 0.75, target.z, 0xffd9a0, 8, 0.9)
   }
 
   /* ------------------------------------------------ loop ------------------------------------------------ */
@@ -329,7 +427,9 @@ export class Session {
     const combo = vm.players[0]?.combo ?? 0
     this.cfg.audio.setIntensity(Math.min(1, 0.2 + combo / 14))
     this.propFx.update(dt)
-    this.vfx.update(dt, vm, vm.players[0] ?? { x: 0, z: 0, y: 0 }, realDt)
+    this.vfx.update(dt, vm, vm.players[0] ?? { x: 0, z: 0, y: 0 }, realDt, this.lockLookTarget)
+    const hasBoss = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
+    this.labels.commit(this.renderer().camera, window.innerWidth, window.innerHeight, hasBoss)
     this.renderer().render()
   }
 
@@ -373,34 +473,55 @@ export class Session {
     const players = sim.players.map(p => ({
       id: p.id,
       x: p.x, z: p.z, y: p.y, ang: p.ang,
-      lives: p.lives, inv: p.inv, score: p.score, combo: p.combo,
+      hp: p.hp, maxHp: p.maxHp, armor: p.armor, maxArmor: p.maxArmor,
+      inv: p.inv, score: p.score, combo: p.combo,
       alive: p.alive, moving: p.moving, dashing: p.dashT > 0, dashCd: p.dashCd,
       slowed: p.slowed, hurtFlash: 0,
     }))
     if (this.localId === 1 && players.length > 1) players.reverse()
     const enemies = sim.enemies.map(e => ({
-      id: e.id, kind: e.kind, x: e.x, z: e.z, y: e.y, ti: e.ti, seq: e.seq,
-      hp: e.hp, maxhp: e.maxhp,
+      id: e.id, kind: e.kind, x: e.x, z: e.z, y: e.y,
+      ang: e.ang, vx: e.vx, vz: e.vz, stag: e.stag, windup: e.windup, recover: e.recover,
+      ti: e.ti, seq: e.seq, hp: e.hp, maxhp: e.maxhp,
     }))
     const props = sim.props.filter(p => p.alive).map(p => ({
       id: p.id, kind: p.kind, expl: p.expl,
       x: p.x, z: p.z, y: p.y, rot: p.rot,
     }))
+    const localSimPlayer = sim.players[this.localId]
+    const acc = localSimPlayer ? accuracy(localSimPlayer.correct, localSimPlayer.wrong) : 100
     return {
       time: sim.runClock,
       wave: sim.wave,
       kills: sim.kills,
       over: sim.over,
+      phase: sim.phase,
+      intermissionT: sim.intermissionT,
+      intermissionMax: sim.intermissionMax,
+      nextWave: sim.nextWave,
+      checkpoint: sim.phase === 'INTERMISSION' || sim.phase === 'ACTIVATING'
+        ? {
+          x: CHECKPOINT_X,
+          z: CHECKPOINT_Z,
+          radius: CHECKPOINT_RADIUS,
+          reached: sim.atCheckpoint(),
+          phrase: sim.activationPhrase(),
+          progress: sim.activationProgress,
+          dist: sim.checkpointDist(this.localId),
+        }
+        : undefined,
       players,
       enemies,
       bullets: sim.bullets.map(b => ({ x: b.x, z: b.z, dx: b.dx, dz: b.dz })),
       shocks: sim.shocks.map(s => ({ x: s.x, z: s.z, r: s.r })),
-      pickups: sim.pickups.map(p => ({ x: p.x, z: p.z })),
+      pickups: sim.pickups.map(p => ({ x: p.x, z: p.z, kind: p.kind })),
       bubbles: sim.bubbles,
       props,
       bossHp: sim.boss ? sim.boss.hp : 0,
       bossMax: sim.boss ? sim.boss.maxhp : 0,
-      lockId: sim.players[this.localId]?.lockId ?? -1,
+      lockId: localSimPlayer?.lockId ?? -1,
+      candidateId: sim.bestTargetId(this.localId),
+      curriculum: sim.curriculum.snapshot(sim.wave, acc),
     }
   }
 
@@ -412,17 +533,27 @@ export class Session {
     switch (e.t) {
       case 'kill': {
         const color = KINDS[e.kind].color
-        this.vfx.sparkBurst(e.x, 3, e.z, color, 30, 1.1)
-        this.vfx.sparkBurst(e.x, 3, e.z, 0xffffff, 12, 1.3)
+        this.vfx.sparkBurst(e.x, 3, e.z, color, 26, 1.1)
+        this.vfx.sparkBurst(e.x, 3, e.z, 0xffffff, 10, 1.25)
+        this.vfx.impactFlash(e.x, 3.2, e.z, color, e.milestone ? 3.2 : 2.1, e.milestone ? 0.24 : 0.16)
         this.vfx.ring(e.x, e.z, color)
+        if (e.combo >= 5) this.vfx.ring(e.x, e.z, 0xffd27a)
         this.world.boom(e.x, e.z, color)
-        this.vfx.addTrauma(0.3)
-        this.vfx.hitStop = 0.035
+        this.vfx.addTrauma(e.milestone ? 0.42 : 0.3)
+        this.vfx.hitStop = e.milestone ? 0.055 : 0.035
         this.vfx.addKick(1)
         this.cfg.audio.sfx('boom')
         if (e.milestone) {
-          this.cfg.audio.sfx('wave')
-          this.vfx.text(`HOT STREAK: ${this.lastKillCount(e)} KILLS`, e.x, 6, e.z)
+          this.cfg.audio.sfx('milestone')
+          this.vfx.milestonePulse()
+          this.vfx.ring(e.x, e.z, 0xffd27a)
+          this.vfx.sparkBurst(e.x, 4, e.z, 0xffd27a, 18, 1.5)
+          this.vfx.text(`ELIMINATION STREAK · ${this.lastKillCount(e)}`, e.x, 6.5, e.z)
+        } else if (e.by === local && e.combo > 0 && (e.combo === 5 || e.combo === 10 || e.combo === 15 || e.combo === 20 || e.combo === 25)) {
+          this.cfg.audio.sfx('combo')
+          this.vfx.text(`COMBO ${e.combo}x`, e.x, 6, e.z)
+        } else if (e.by === local && e.speedKill) {
+          this.vfx.text('FAST HANDS +1', e.x, 5.5, e.z)
         } else if (e.by === local) {
           this.vfx.text(KILL_MSGS[(Math.random() * KILL_MSGS.length) | 0], e.x, 5, e.z)
         }
@@ -503,16 +634,57 @@ export class Session {
       case 'bossphase': {
         this.cfg.audio.sfx('boss')
         this.vfx.text(`JUGGERNAUT PHASE ${e.phase}`, 0, 14, -20)
+        const boss = vm?.enemies.find(x => x.kind === 'BOSS')
+        if (boss) {
+          this.vfx.ring(boss.x, boss.z, 0xff4422)
+          this.vfx.impactFlash(boss.x, 6, boss.z, 0xff5533, 3.5, 0.25)
+        }
         this.vfx.addTrauma(0.5)
         break
       }
       case 'pickup': {
         this.cfg.audio.sfx('pickup')
-        this.vfx.text('+1 ARMOR', e.x, 5, e.z)
+        const isArmor = e.kind === 'ARMOR'
+        this.vfx.text(isArmor ? '+5 ARMOR' : '+6 HP', e.x, 5, e.z)
+        this.vfx.sparkBurst(e.x, 2, e.z, isArmor ? 0x38bdf8 : 0x34d399, 18, 0.9)
+        break
+      }
+      case 'phase': {
+        if (e.phase === 'INTERMISSION') {
+          this.lockFeedbackId = -1
+          this.manualCandidateId = -1
+          this.cfg.audio.sfx('wave')
+          this.screens.toast('WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
+        } else if (e.phase === 'ACTIVATING') {
+          this.held.clear()
+          this.cfg.audio.sfx('checkpoint')
+          this.vfx.ring(CHECKPOINT_X, CHECKPOINT_Z, 0x34d399)
+          this.vfx.sparkBurst(CHECKPOINT_X, 3.5, CHECKPOINT_Z, 0x38bdf8, 28, 1.4)
+          this.screens.toast(`WAVE ${e.nextWave} ACTIVATED — RETURNING TO COMBAT POSITION`, 'ok')
+        } else {
+          this.held.clear()
+        }
+        break
+      }
+      case 'cp_hit': {
+        this.cfg.audio.hitKey(e.progress + 3)
+        this.vfx.sparkBurst(CHECKPOINT_X, 4, CHECKPOINT_Z, 0x34d399, 10, 0.7)
+        break
+      }
+      case 'cp_miss': {
+        this.cfg.audio.sfx('miss')
+        this.hud.flashCheckpointError()
+        break
+      }
+      case 'windup': {
+        this.cfg.audio.sfx('windup')
+        this.vfx.impactFlash(e.x, 4.4, e.z, 0xff4422, 1.1, 0.25)
+        this.vfx.ring(e.x, e.z, 0xff4422)
         break
       }
       case 'shot': {
         this.cfg.audio.sfx('shoot')
+        if (e.id !== undefined) this.enemies.get(e.id)?.actor.shoot()
         break
       }
       case 'shock': {
@@ -575,17 +747,52 @@ export class Session {
   /* ------------------------------------------------ scene sync ------------------------------------------------ */
 
   private syncScene(vm: ViewModel, dt: number): void {
+    // Reconcile client lock prediction cleanly with authoritative sim lock.
+    if (vm.lockId >= 0) {
+      this.lockFeedbackId = vm.lockId
+    } else if (this.lockFeedbackId >= 0 && !vm.enemies.some(e => e.id === this.lockFeedbackId)) {
+      this.lockFeedbackId = -1
+    }
+    const activeLockId = vm.lockId >= 0 ? vm.lockId : this.lockFeedbackId
+    const lockedEnemy = activeLockId >= 0 ? vm.enemies.find(e => e.id === activeLockId) : undefined
+    if (this.manualCandidateId >= 0 && !vm.enemies.some(e => e.id === this.manualCandidateId)) {
+      this.manualCandidateId = -1
+    }
+    const effCandId = this.manualCandidateId >= 0 ? this.manualCandidateId : (vm.candidateId ?? -1)
+    const candidateEnemy = !lockedEnemy && effCandId >= 0
+      ? vm.enemies.find(e => e.id === effCandId)
+      : undefined
+    const reticleTarget = lockedEnemy ?? candidateEnemy
+    this.vfx.setLockReticle(
+      reticleTarget ? reticleTarget.x : null,
+      reticleTarget ? reticleTarget.z : null,
+      reticleTarget ? KINDS[reticleTarget.kind].radius : 2,
+      !!lockedEnemy,
+    )
+    this.lockLookTarget = lockedEnemy ? { x: lockedEnemy.x, z: lockedEnemy.z } : null
+
     // Players.
     vm.players.forEach((p, i) => {
       const holder = this.playerHolders[i]
       const actor = this.playerActors[i]
       if (!holder || !actor) return
       holder.position.set(p.x, p.y, p.z)
-      holder.rotation.y = p.ang
+      if (i === this.localId) {
+        const wantAng = lockedEnemy
+          ? Math.atan2(lockedEnemy.x - p.x, lockedEnemy.z - p.z)
+          : p.ang
+        let diff = wantAng - this.localAng
+        while (diff > Math.PI) diff -= Math.PI * 2
+        while (diff < -Math.PI) diff += Math.PI * 2
+        this.localAng += diff * Math.min(1, dt * 14)
+        holder.rotation.y = this.localAng
+      } else {
+        holder.rotation.y = p.ang
+      }
       holder.visible = p.alive || i === this.localId
       actor.update(dt, {
         moving: p.moving && p.alive,
-        aiming: i === this.localId && (this.lockFeedbackId >= 0 || this.fireFlashT > 0),
+        aiming: i === this.localId && (this.lockFeedbackId >= 0 || vm.lockId >= 0 || this.fireFlashT > 0),
         speed: 15,
         air: p.y > 0.4,
       })
@@ -612,7 +819,9 @@ export class Session {
     }
 
     // Enemies: add/update/remove — height + flinch now physical.
+    this.labels.beginFrame()
     const seen = new Set<number>()
+    const focusP = vm.players[0] ?? { x: 0, z: 0 }
     for (const e of vm.enemies) {
       seen.add(e.id)
       let view = this.enemies.get(e.id)
@@ -623,27 +832,51 @@ export class Session {
         this.renderer().scene.add(holder)
         view = { holder, actor, kind: e.kind }
         this.enemies.set(e.id, view)
+        this.vfx.ring(e.x, e.z, KINDS[e.kind].color)
+        this.vfx.sparkBurst(e.x, 0.6, e.z, 0xb9a67e, 6, 0.35)
       }
       view.holder.position.set(e.x, e.y, e.z)
       const nearest = vm.players.reduce((a, b) =>
         Math.hypot(a.x - e.x, a.z - e.z) < Math.hypot(b.x - e.x, b.z - e.z) ? a : b)
-      view.holder.rotation.y = Math.atan2(nearest.x - e.x, nearest.z - e.z)
+      const ang = e.ang ?? Math.atan2(nearest.x - e.x, nearest.z - e.z)
+      view.holder.rotation.y = ang
       // Flinch when launched hard (knockback velocity estimate).
       const vel = Math.hypot(e.x - (view.lastX ?? e.x), e.z - (view.lastZ ?? e.z)) / Math.max(dt, 1e-4)
       if (e.y > 0.05 && vel > 24) view.actor.hit()
       view.lastX = e.x
       view.lastZ = e.z
+      const vx = e.vx ?? 0
+      const vz = e.vz ?? 0
+      const moveSpeed = Math.hypot(vx, vz)
+      // Lateral component in enemy local space for directional strafe lean.
+      const rightX = Math.cos(ang)
+      const rightZ = -Math.sin(ang)
+      const strafe = Math.max(-1, Math.min(1, (vx * rightX + vz * rightZ) / Math.max(1, KINDS[e.kind].speed)))
       view.actor.update(dt, {
-        moving: e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24,
+        moving: moveSpeed > 0.6 && (e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24),
         aiming: KINDS[e.kind].gun,
-        speed: 3 + KINDS[e.kind].speed * 0.9,
+        speed: 3 + moveSpeed * 0.9,
         air: e.y > 0.5,
+        strafe,
+        stagger: (e.stag ?? 0) > 0.02,
+        windup: Math.min(1, (e.windup ?? 0) / 0.55),
+        recover: Math.min(1, (e.recover ?? 0) / 0.35),
+        onStep: e.kind === 'BOSS' || e.kind === 'GRUNT'
+          ? () => this.vfx.sparkBurst(e.x, 0.3, e.z, 0x8a8272, e.kind === 'BOSS' ? 5 : 2, e.kind === 'BOSS' ? 0.38 : 0.2)
+          : undefined,
       })
-      this.labels.ensure(e.id, e.kind)
-      this.labels.update(
-        e.id, e.kind, e.seq, e.ti, this.lockFeedbackId === e.id,
-        e.x, this.labels.labelY(e.kind) + e.y, e.z, this.renderer().camera.quaternion,
-      )
+      this.labels.submit({
+        id: e.id,
+        kind: e.kind,
+        seq: e.seq,
+        ti: e.ti,
+        locked: this.lockFeedbackId === e.id,
+        candidate: !lockedEnemy && candidateEnemy?.id === e.id,
+        x: e.x,
+        y: this.labels.labelY(e.kind) + e.y,
+        z: e.z,
+        dist: Math.hypot(e.x - focusP.x, e.z - focusP.z),
+      })
     }
     for (const [id, view] of this.enemies) {
       if (!seen.has(id)) {
@@ -694,6 +927,8 @@ export class Session {
     this.syncShocks(vm, dt)
     // Pickups.
     this.syncPickups(vm, dt)
+    // Holographic Checkpoint Terminal (visible during intermission/activation).
+    this.syncCheckpoint(vm, dt)
     // Bubbles.
     this.syncBubbles(vm, dt)
     // Dynamic combat-physics props (barrels, crates).
@@ -701,6 +936,8 @@ export class Session {
 
     // Focus + world + vfx.
     const focus = vm.players[0] ?? { x: 0, z: 0, y: 0 }
+    const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
+    this.world.setAtmosphere(vm.wave, bossActive)
     this.world.update(dt, focus.x, focus.z, this.renderer().camera.position)
     this.world.decayBoom(dt)
   }
@@ -748,21 +985,31 @@ export class Session {
 
   private syncPickups(vm: ViewModel, dt: number): void {
     while (this.pickupPool.length < vm.pickups.length) {
-      // Med kit: white crate with a red cross — reads instantly at range.
-      const g = new THREE.Group()
-      const boxMat = new THREE.MeshStandardMaterial({ color: 0xe9e4d2, roughness: 0.6 })
-      const crossMat = new THREE.MeshBasicMaterial({ color: 0xc0392b })
-      const a = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.6, 2.2), boxMat)
-      const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 2.25), crossMat)
-      c1.position.y = 0.5
-      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 2.25), crossMat)
-      c2.position.y = 0.35
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 2.35), boxMat)
-      lid.position.y = 0.85
-      g.add(a, c1, c2, lid)
-      g.scale.setScalar(1.05)
-      this.renderer().scene.add(g)
-      this.pickupPool.push(g)
+      const root = new THREE.Group()
+
+      // Variant 0: Futuristic Med Kit (emerald aura + medical cross).
+      const healthGroup = new THREE.Group()
+      const boxMat = new THREE.MeshStandardMaterial({ color: 0x0f2520, roughness: 0.35, metalness: 0.5, emissive: 0x10b981, emissiveIntensity: 0.45 })
+      const crossMat = new THREE.MeshBasicMaterial({ color: 0x34d399 })
+      const a = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.5, 2.1), boxMat)
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 2.2), crossMat)
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 2.2), crossMat)
+      const hRing = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.08, 8, 24), crossMat)
+      hRing.rotation.x = Math.PI / 2
+      healthGroup.add(a, c1, c2, hRing)
+
+      // Variant 1: Futuristic Armor Core (cyan hexagonal shield module + orbiting ring).
+      const armorGroup = new THREE.Group()
+      const coreMat = new THREE.MeshStandardMaterial({ color: 0x0c1e33, roughness: 0.25, metalness: 0.75, emissive: 0x38bdf8, emissiveIntensity: 0.75 })
+      const cyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      const hex = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.7, 6), coreMat)
+      const aRing = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.09, 8, 24), cyanMat)
+      aRing.rotation.x = Math.PI / 2
+      armorGroup.add(hex, aRing)
+
+      root.add(healthGroup, armorGroup)
+      this.renderer().scene.add(root)
+      this.pickupPool.push(root)
     }
     const t = performance.now() / 1000
     this.pickupPool.forEach((g, i) => {
@@ -772,9 +1019,33 @@ export class Session {
         return
       }
       g.visible = true
+      const isArmor = p.kind === 'ARMOR'
+      if (g.children[0]) g.children[0].visible = !isArmor
+      if (g.children[1]) g.children[1].visible = isArmor
       g.position.set(p.x, 1.9 + Math.sin(t * 3 + i) * 0.35, p.z)
       g.rotation.y += dt * 3
     })
+  }
+
+  private syncCheckpoint(vm: ViewModel, dt: number): void {
+    const show = vm.phase === 'INTERMISSION' || vm.phase === 'ACTIVATING'
+    this.checkpointGroup.visible = show
+    if (!show) return
+    const ready = !!vm.checkpoint?.reached || vm.phase === 'ACTIVATING'
+    const col = ready ? 0x34d399 : 0x38bdf8
+    this.checkpointRingMat.color.setHex(col)
+    this.checkpointBeamMat.color.setHex(col)
+    this.checkpointBeamMat.opacity = ready ? 0.28 : 0.16
+    const h0 = this.checkpointRings[0]
+    const h1 = this.checkpointRings[1]
+    if (h0) {
+      h0.rotation.z += dt * (ready ? 2.4 : 1.1)
+      h0.rotation.y += dt * 0.7
+    }
+    if (h1) {
+      h1.rotation.x += dt * (ready ? -2.2 : -1.0)
+      h1.rotation.z += dt * 0.9
+    }
   }
 
   private syncBubbles(vm: ViewModel, _dt: number): void {
