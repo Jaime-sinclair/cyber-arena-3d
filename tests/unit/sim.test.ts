@@ -430,4 +430,21 @@ describe('ai & steering', () => {
     expect(sim.typeKey(0, 'A')).toBe('advance')
     expect(sim.players[0]!.lockId).toBe(eB.id)
   })
+
+  it('recharges +1 Armor at 10x combo mastery and fires elimination milestones', () => {
+    const sim = new Sim({ seed: 'stage7-mastery', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+    p.armor = 2
+    p.combo = 9
+    const e = sim.enemies[0]!
+    expect(sim.typeKey(0, e.seq[0]!)).toBe('advance')
+    expect(p.combo).toBe(10)
+    expect(p.armor).toBe(3)
+    // 10th kill sets milestone flag on kill event.
+    sim.kills = 9
+    while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+    const killEv = sim.events.find(ev => ev.t === 'kill') as { milestone?: boolean } | undefined
+    expect(killEv?.milestone).toBe(true)
+  })
 })

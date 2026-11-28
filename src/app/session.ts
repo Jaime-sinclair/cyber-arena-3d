@@ -552,14 +552,18 @@ export class Session {
         if (e.milestone) {
           this.cfg.audio.sfx('milestone')
           this.vfx.milestonePulse()
-          this.vfx.ring(e.x, e.z, 0xffd27a)
-          this.vfx.sparkBurst(e.x, 4, e.z, 0xffd27a, 18, 1.5)
-          this.vfx.text(`ELIMINATION STREAK · ${this.lastKillCount(e)}`, e.x, 6.5, e.z)
-        } else if (e.by === local && e.combo > 0 && (e.combo === 5 || e.combo === 10 || e.combo === 15 || e.combo === 20 || e.combo === 25)) {
+          const kills = this.lastKillCount(e)
+          const major = kills > 0 && kills % 20 === 0
+          this.vfx.ring(e.x, e.z, major ? 0x34d399 : 0x38bdf8)
+          this.vfx.ring(e.x, e.z, 0xf59e0b)
+          this.vfx.sparkBurst(e.x, 4, e.z, major ? 0x34d399 : 0x38bdf8, major ? 26 : 18, 1.55)
+          this.vfx.text(major ? `OVERDRIVE ELIMINATION · ${kills}` : `ELIMINATION STREAK · ${kills}`, e.x, 6.5, e.z)
+        } else if (e.by === local && e.combo > 0 && e.combo % 5 === 0) {
           this.cfg.audio.sfx('combo')
-          this.vfx.text(`COMBO ${e.combo}x`, e.x, 6, e.z)
+          this.vfx.ring(e.x, e.z, e.combo >= 20 ? 0x34d399 : 0x38bdf8)
+          this.vfx.text(e.combo >= 20 ? `MASTERY ${e.combo}x` : `COMBO ${e.combo}x`, e.x, 6, e.z)
         } else if (e.by === local && e.speedKill) {
-          this.vfx.text('FAST HANDS +1', e.x, 5.5, e.z)
+          this.vfx.text('FAST HANDS +50', e.x, 5.5, e.z)
         } else if (e.by === local) {
           this.vfx.text(KILL_MSGS[(Math.random() * KILL_MSGS.length) | 0], e.x, 5, e.z)
         }

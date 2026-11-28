@@ -110,6 +110,7 @@ html, body {
 .combo-wrap .combo-label { font-family: var(--font-stencil); font-size: 11px; letter-spacing: .3em; display: block; color: var(--ink-muted) }
 .combo-wrap .combo-val { font-family: var(--font-stencil); font-weight: 900; font-size: 52px; line-height: 1; color: var(--hazard); display: block }
 .combo-wrap.hot .combo-val { color: var(--accent) }
+.combo-wrap.mastery .combo-val { color: var(--ok) }
 
 /* meters — placard-backed so they read over the bright range */
 .meters {

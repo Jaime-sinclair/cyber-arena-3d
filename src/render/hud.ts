@@ -283,6 +283,7 @@ export class Hud {
       const combo = p.combo
       this.set(this.comboEl, 'combo', `${combo}x`)
       this.comboWrap.classList.toggle('hot', combo >= 7)
+      this.comboWrap.classList.toggle('mastery', combo >= 15)
       this.overclockFill.style.width = `${Math.min(100, (combo / 12) * 100)}%`
       this.dashFill.style.width = `${Math.min(100, (1 - p.dashCd / 1.8) * 100)}%`
     }

@@ -423,6 +423,11 @@ export class Sim {
     p.combo++
     p.comboT = COMBO_WINDOW
     p.bestCombo = Math.max(p.bestCombo, p.combo)
+    // Combo mastery reward: every 10x unbroken streak recharges +1 Armor shield cleanly.
+    if (p.combo % 10 === 0 && p.armor < p.maxArmor) {
+      p.armor = Math.min(p.maxArmor, p.armor + 1)
+      this.events.push({ t: 'pickup', p: p.id, x: p.x, z: p.z, kind: 'ARMOR' })
+    }
     target.ti++
     // Every landed letter is a hit: stagger the target back a step (GRUNT heavy resists knockback).
     if (target.y <= 0.01) {
@@ -489,6 +494,8 @@ export class Sim {
     if (by) {
       by.kills++
       by.score += Math.round(KINDS[e.kind].value * (1 + Math.min(by.combo, COMBO_SCORE_CAP) * COMBO_SCORE_PER))
+      if (this.kills % 10 === 0) by.score += this.kills % 20 === 0 ? 350 : 150
+      if (speedKill) by.score += 50
     }
     this.events.push({
       t: 'kill', id: e.id, x: e.x, z: e.z, kind: e.kind, by: by ? by.id : -1,
