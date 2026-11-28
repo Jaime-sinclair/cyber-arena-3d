@@ -367,7 +367,7 @@ export class Hud {
       this.set(this.currDiffEl, 'cdiff', c.difficultyLabel)
       this.set(this.currMasteredEl, 'cmast', String(c.masteredCount))
       this.set(this.currRemainEl, 'crem', String(c.remainingInLevel))
-      this.set(this.currAccEl, 'cacc', `${c.accuracy}%`)
+      this.set(this.currAccEl, 'cacc', c.reviewCount > 0 ? `${c.accuracy}% · REV ${c.reviewCount}` : `${c.accuracy}%`)
       this.currFill.style.width = `${Math.round(c.levelProgress * 100)}%`
     }
 

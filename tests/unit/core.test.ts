@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { RNG, hashString, isValidCode, randomCode } from '../../src/core/rng'
 import { decode, encode, inputToMsg, msgToInput, type NetMsg } from '../../src/core/protocol'
 import { accuracy, dailySeed, formatClock, formatScore, rank, wpm } from '../../src/core/stats'
-import { CurriculumTracker, adaptiveEnemySpeedScale, enemyWordLength, selectTrainingWord, trainingStage } from '../../src/core/typing'
+import { CurriculumTracker, VOCABULARY_BANK, adaptiveEnemySpeedScale, enemyWordLength, selectTrainingWord, trainingStage } from '../../src/core/typing'
 
 describe('rng', () => {
   it('same seed → identical sequence', () => {
@@ -170,5 +170,19 @@ describe('adaptive typing curriculum', () => {
     tracker.pickWord('RUNNER', 1, 0, new Set(), rng)
     const reviewed = tracker.pickWord('RUNNER', 1, 0, new Set(), rng)
     expect(reviewed).toBe(w2)
+  })
+
+  it('keeps vocabulary tiers distinct and promotes current tier words on mastery', () => {
+    const all = [
+      ...VOCABULARY_BANK.BEGINNER,
+      ...VOCABULARY_BANK.INTERMEDIATE,
+      ...VOCABULARY_BANK.ADVANCED,
+      ...VOCABULARY_BANK.EXPERT,
+    ]
+    expect(new Set(all).size).toBe(all.length)
+    const tracker = new CurriculumTracker({ promoteThreshold: 2, minSuccesses: 1, minCleanStreak: 1 })
+    tracker.recordResult(VOCABULARY_BANK.BEGINNER[0]!, true)
+    tracker.recordResult(VOCABULARY_BANK.BEGINNER[1]!, true)
+    expect(tracker.currentLevel(1)).toBe('INTERMEDIATE')
   })
 })
