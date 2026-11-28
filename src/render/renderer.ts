@@ -42,7 +42,7 @@ export class GameRenderer {
     })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMappingExposure = 1.08
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1500)
@@ -60,7 +60,7 @@ export class GameRenderer {
     const size = new THREE.Vector2(window.innerWidth, window.innerHeight)
     this.composer = new EffectComposer(this.renderer)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloomPass = new UnrealBloomPass(size, 0.5, 0.55, 0.82)
+    this.bloomPass = new UnrealBloomPass(size, 0.44, 0.5, 0.84)
     this.composer.addPass(this.bloomPass)
     this.composer.addPass(new OutputPass())
   }

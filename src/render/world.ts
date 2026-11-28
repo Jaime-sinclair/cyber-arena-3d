@@ -28,22 +28,22 @@ function makeTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number
   return t
 }
 
-/** Theme palette (DESIGN.md §4) as hex for canvas painting. */
+/** Restrained cyberpunk industrial palette as hex for procedural textures. */
 const C = {
-  asphalt: '#65625a',
-  paint: 'rgba(232, 226, 208, 0.8)',
-  helipad: '#d8a03c',
-  steelPost: '#4c5049',
-  olive: '#5c6147',
-  rust: '#8a6f4d',
-  hazard: '#c9a437',
-  hazardDark: '#2a2c22',
-  concrete: '#7d7a70',
-  barracksWall: '#9a9078',
-  windowGlass: '#2e3438',
-  roofGray: '#6a6d64',
-  tree: '#39442e',
-  hill: '#6b705f',
+  asphalt: '#222936',
+  paint: 'rgba(56, 189, 248, 0.34)',
+  helipad: '#f59e0b',
+  steelPost: '#293241',
+  olive: '#232c3a',
+  rust: '#33282b',
+  hazard: '#f59e0b',
+  hazardDark: '#121722',
+  concrete: '#313949',
+  barracksWall: '#1b2331',
+  windowGlass: '#0e1522',
+  roofGray: '#262f3f',
+  tree: '#172729',
+  hill: '#192232',
 }
 
 export class World {
@@ -57,12 +57,12 @@ export class World {
   private readonly padBeaconMat: THREE.MeshStandardMaterial
   private readonly floodHeadMat: THREE.MeshStandardMaterial
   private readonly floodConeMat: THREE.MeshBasicMaterial
-  private readonly targetBg = new THREE.Color(0xb8b2a2)
-  private readonly targetFog = new THREE.Color(0xbdb5a3)
-  private readonly targetSun = new THREE.Color(0xffd2a0)
-  private readonly targetBeacon = new THREE.Color(0xe89b32)
-  private targetFogDensity = 0.0019
-  private targetSunIntensity = 2.4
+  private readonly targetBg = new THREE.Color(0x0d1524)
+  private readonly targetFog = new THREE.Color(0x111b2c)
+  private readonly targetSun = new THREE.Color(0xd8e8ff)
+  private readonly targetBeacon = new THREE.Color(0x38bdf8)
+  private targetFogDensity = 0.0021
+  private targetSunIntensity = 2.25
   private dustRate = 0.01
   private t = 0
   private readonly disposables: Array<{ dispose(): void }> = []
@@ -71,54 +71,50 @@ export class World {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene
-    scene.background = new THREE.Color(0xb8b2a2)
-    scene.fog = new THREE.FogExp2(0xbdb5a3, 0.0019)
+    scene.background = new THREE.Color(0x0d1524)
+    scene.fog = new THREE.FogExp2(0x111b2c, 0.0021)
 
-    /* ---------- lights: golden hour, overcast breaking ---------- */
-    this.hemiLight = new THREE.HemisphereLight(0xb9c3cf, 0x8a7f6a, 0.75)
+    /* ---------- lights: twilight cyberpunk perimeter + cool cyan rim ---------- */
+    this.hemiLight = new THREE.HemisphereLight(0x527aa6, 0x241f28, 0.95)
     scene.add(this.hemiLight)
-    this.keyLight = new THREE.DirectionalLight(0xffd2a0, 2.4)
+    this.keyLight = new THREE.DirectionalLight(0xd8e8ff, 2.25)
     this.keyLight.castShadow = true
     this.keyLight.shadow.mapSize.set(1024, 1024)
     Object.assign(this.keyLight.shadow.camera, { near: 10, far: 260, left: -52, right: 52, top: 52, bottom: -52 })
     this.keyLight.shadow.bias = -0.0005
     scene.add(this.keyLight, this.keyLight.target)
-    // Cool sky bounce from the opposite side (no second shadow caster).
-    const rim = new THREE.DirectionalLight(0xa8b4c2, 0.55)
+    // Restrained cyan rim light from across the arena for crisp silhouette contrast.
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.65)
     rim.position.set(-60, 40, -50)
     scene.add(rim)
-    this.playerLight = new THREE.PointLight(0xffe2b8, 1.1, 40)
+    this.playerLight = new THREE.PointLight(0x7dd3fc, 1.35, 42)
     this.boomLight = new THREE.PointLight(0xffaa55, 0, 50)
     scene.add(this.playerLight, this.boomLight)
 
-    /* ---------- sky dome: steel gray, warm horizon, soft clouds ---------- */
+    /* ---------- sky dome: deep twilight slate with restrained horizon glow ---------- */
     const skyTex = makeTexture(1024, (g, s) => {
       const grad = g.createLinearGradient(0, 0, 0, s)
-      for (const [stop, color] of [[0, '#6f7c8b'], [0.34, '#8f99a3'], [0.46, '#c3bda9'], [0.52, '#e3cfa8'], [0.56, '#d9c49e'], [0.62, '#bdb5a2'], [1, '#a9a294']] as const) {
+      for (const [stop, color] of [[0, '#070b14'], [0.32, '#0e1728'], [0.47, '#1a2942'], [0.53, '#2b3e58'], [0.58, '#233248'], [0.66, '#131d2f'], [1, '#0b111d']] as const) {
         grad.addColorStop(stop, color)
       }
       g.fillStyle = grad
       g.fillRect(0, 0, s, s)
-      // Soft cloud streaks
-      for (let i = 0; i < 26; i++) {
-        const y = s * (0.06 + Math.random() * 0.34)
-        const w = s * (0.14 + Math.random() * 0.3)
-        const h = 6 + Math.random() * 16
+      // Subtle atmospheric cloud bands
+      for (let i = 0; i < 24; i++) {
+        const y = s * (0.08 + Math.random() * 0.34)
+        const w = s * (0.14 + Math.random() * 0.28)
+        const h = 5 + Math.random() * 14
         const x = Math.random() * s
-        g.fillStyle = `rgba(214, 212, 205, ${0.10 + Math.random() * 0.16})`
+        g.fillStyle = `rgba(96, 136, 184, ${0.06 + Math.random() * 0.1})`
         g.beginPath()
         g.ellipse(x, y, w, h, 0, 0, 7)
         g.fill()
-        g.fillStyle = `rgba(240, 236, 226, ${0.05 + Math.random() * 0.08})`
-        g.beginPath()
-        g.ellipse(x + w * 0.2, y - h * 0.4, w * 0.7, h * 0.55, 0, 0, 7)
-        g.fill()
       }
-      // Low sun bleeding through the haze
-      const sun = g.createRadialGradient(s * 0.78, s * 0.52, 8, s * 0.78, s * 0.52, 240)
-      sun.addColorStop(0, 'rgba(255, 236, 200, 0.95)')
-      sun.addColorStop(0.25, 'rgba(250, 220, 170, 0.5)')
-      sun.addColorStop(1, 'rgba(250, 220, 170, 0)')
+      // Subtle amber-cyan industrial horizon glow
+      const sun = g.createRadialGradient(s * 0.78, s * 0.52, 10, s * 0.78, s * 0.52, 240)
+      sun.addColorStop(0, 'rgba(245, 158, 11, 0.42)')
+      sun.addColorStop(0.32, 'rgba(56, 189, 248, 0.2)')
+      sun.addColorStop(1, 'rgba(17, 27, 44, 0)')
       g.fillStyle = sun
       g.fillRect(0, s * 0.3, s, s * 0.4)
     })
@@ -129,7 +125,7 @@ export class World {
     )
     scene.add(this.sky)
 
-    /* ---------- floor: asphalt with painted range lines ---------- */
+    /* ---------- floor: textured tactical asphalt + roughness contrast ---------- */
     const floorTex = makeTexture(256, (g, s) => {
       g.fillStyle = C.asphalt
       g.fillRect(0, 0, s, s)
@@ -137,12 +133,12 @@ export class World {
       for (let i = 0; i < 900; i++) {
         const v = Math.random()
         g.fillStyle = v < 0.5
-          ? `rgba(30, 30, 26, ${0.06 + Math.random() * 0.1})`
-          : `rgba(200, 195, 180, ${0.03 + Math.random() * 0.07})`
+          ? `rgba(10, 14, 22, ${0.12 + Math.random() * 0.14})`
+          : `rgba(130, 160, 200, ${0.04 + Math.random() * 0.06})`
         g.fillRect(Math.random() * s, Math.random() * s, 2, 2)
       }
-      // Worn tire streaks
-      g.strokeStyle = 'rgba(28, 28, 24, 0.10)'
+      // Subtle tire wear
+      g.strokeStyle = 'rgba(10, 14, 22, 0.18)'
       g.lineWidth = 7
       for (let i = 0; i < 3; i++) {
         g.beginPath()
@@ -151,20 +147,35 @@ export class World {
         g.bezierCurveTo(x + 18, s * 0.33, x - 18, s * 0.66, x + 8, s)
         g.stroke()
       }
-      // Painted range grid (aged white)
+      // Restrained tactical grid lines
       g.strokeStyle = C.paint
-      g.lineWidth = 5
+      g.lineWidth = 4
       g.strokeRect(0, 0, s, s)
-      g.lineWidth = 2
-      g.strokeStyle = 'rgba(232, 226, 208, 0.4)'
+      g.lineWidth = 1.5
+      g.strokeStyle = 'rgba(148, 163, 184, 0.18)'
       g.beginPath()
       g.moveTo(s / 2, 0); g.lineTo(s / 2, s)
       g.moveTo(0, s / 2); g.lineTo(s, s / 2)
       g.stroke()
     }, 70)
+    const floorRoughTex = makeTexture(128, (g, s) => {
+      g.fillStyle = '#c4c4c4'
+      g.fillRect(0, 0, s, s)
+      for (let i = 0; i < 24; i++) {
+        const rx = Math.random() * s
+        const ry = Math.random() * s
+        const rr = 14 + Math.random() * 24
+        const gr = g.createRadialGradient(rx, ry, 2, rx, ry, rr)
+        gr.addColorStop(0, 'rgba(90, 90, 90, 0.45)')
+        gr.addColorStop(1, 'rgba(196, 196, 196, 0)')
+        g.fillStyle = gr
+        g.fillRect(0, 0, s, s)
+      }
+    }, 28)
+    floorRoughTex.colorSpace = THREE.NoColorSpace
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(1000, 1000),
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.94, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughnessMap: floorRoughTex, roughness: 0.78, metalness: 0.14 }),
     )
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
@@ -195,11 +206,11 @@ export class World {
 
     /* ---------- helipad perimeter beacons ---------- */
     this.padBeaconMat = new THREE.MeshStandardMaterial({
-      color: 0x3b3d36,
-      roughness: 0.4,
-      metalness: 0.7,
-      emissive: 0xe89b32,
-      emissiveIntensity: 0.7,
+      color: 0x222c3a,
+      roughness: 0.35,
+      metalness: 0.75,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.85,
     })
     {
       const beacons = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.58, 0.26, 8), this.padBeaconMat, 8)
@@ -245,9 +256,9 @@ export class World {
     /* ---------- floodlight masts ---------- */
     {
       const N = 28
-      const poleMat = new THREE.MeshStandardMaterial({ color: 0x3d4038, roughness: 0.6, metalness: 0.7 })
-      this.floodHeadMat = new THREE.MeshStandardMaterial({ color: 0x2a2c26, roughness: 0.5, metalness: 0.6, emissive: 0xffd9a0, emissiveIntensity: 0.35 })
-      this.floodConeMat = new THREE.MeshBasicMaterial({ color: 0xffe4b8, transparent: true, opacity: 0.045, blending: THREE.AdditiveBlending, depthWrite: false })
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x262e3c, roughness: 0.48, metalness: 0.78 })
+      this.floodHeadMat = new THREE.MeshStandardMaterial({ color: 0x1e2634, roughness: 0.4, metalness: 0.7, emissive: 0xbae6fd, emissiveIntensity: 0.55 })
+      this.floodConeMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.04, blending: THREE.AdditiveBlending, depthWrite: false })
       const poles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 15, 0.9), poleMat, N)
       const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 1.4, 1.2), this.floodHeadMat, N)
       const cones = new THREE.InstancedMesh(
@@ -285,10 +296,10 @@ export class World {
       dp[i + 2] = (Math.random() - 0.5) * 200
     }
     dg.setAttribute('position', new THREE.BufferAttribute(dp, 3))
-    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xd8c8a8, size: 0.5, transparent: true, opacity: 0.4, depthWrite: false }))
+    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0x93c5fd, size: 0.45, transparent: true, opacity: 0.32, depthWrite: false }))
     scene.add(this.dust)
 
-    this.disposables.push(skyTex, floorTex, padTex)
+    this.disposables.push(skyTex, floorTex, floorRoughTex, padTex)
 
     /* ---------- hero skyline (artist building model) ---------- */
     this.offAssetsReady = assets.onReady(() => this.addHeroBuildings(scene))
@@ -360,10 +371,11 @@ export class World {
       for (let y = 24; y < s; y += 28) {
         g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke()
       }
-      // Dark window band (daytime glass)
-      g.fillStyle = C.windowGlass
+      // Dark windows with restrained cyan/amber sector beacons
       for (let y = 40; y < s - 30; y += 44) {
         for (let x = 8; x < s - 14; x += 26) {
+          const lit = Math.random()
+          g.fillStyle = lit < 0.08 ? 'rgba(56, 189, 248, 0.55)' : lit < 0.14 ? 'rgba(245, 158, 11, 0.5)' : C.windowGlass
           g.fillRect(x, y, 16, 20)
         }
       }
@@ -549,10 +561,12 @@ export class World {
     this.disposables.push(linkTex)
   }
 
-  /** CONEX shipping containers: corrugated steel, frame rails, roof ribs & contact AO. */
+  /** CONEX shipping containers: corrugated steel, frame rails, roof ribs, accent beacon & contact AO. */
   private buildContainers(scene: THREE.Scene): void {
     const STENCILS = ['ORDNANCE', '5.56 MM', 'SUPPLY', 'AMMO LOT 7', 'RATIONS', 'SPARES'] as const
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x2c2f28, roughness: 0.55, metalness: 0.65 })
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x19202b, roughness: 0.42, metalness: 0.78 })
+    const accentCyan = new THREE.MeshStandardMaterial({ color: 0x16384d, roughness: 0.3, metalness: 0.5, emissive: 0x38bdf8, emissiveIntensity: 0.85 })
+    const accentAmber = new THREE.MeshStandardMaterial({ color: 0x3b2a12, roughness: 0.3, metalness: 0.5, emissive: 0xf59e0b, emissiveIntensity: 0.8 })
     const aoTex = makeTexture(128, (g, s) => {
       const grad = g.createRadialGradient(s / 2, s / 2, s * 0.15, s / 2, s / 2, s * 0.5)
       grad.addColorStop(0, 'rgba(10, 10, 8, 0.42)')
@@ -608,11 +622,18 @@ export class World {
       const g = new THREE.Group()
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(o.hw * 2, o.h, o.hd * 2),
-        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0.35 }),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.52, metalness: 0.48 }),
       )
       body.position.y = o.h / 2
       body.castShadow = body.receiveShadow = true
       g.add(body)
+
+      const edgeStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(o.hw * 1.9, 0.16, 0.22),
+        olive ? accentCyan : accentAmber,
+      )
+      edgeStrip.position.set(0, o.h + 0.16, o.hd - 0.18)
+      g.add(edgeStrip)
 
       // Structural frame posts + roof ribs merged into 1 draw call per container.
       const trimGeos: THREE.BufferGeometry[] = []
@@ -649,35 +670,35 @@ export class World {
   /** Smoothly transition lighting & atmospheric state across waves and boss encounters. */
   setAtmosphere(wave: number, bossActive: boolean): void {
     if (bossActive || wave >= 3) {
-      this.targetBg.setHex(0x887b75)
-      this.targetFog.setHex(0x8d7f78)
-      this.targetSun.setHex(0xeba888)
-      this.targetBeacon.setHex(0xe84a2c)
-      this.targetFogDensity = 0.0024
+      this.targetBg.setHex(0x1b1018)
+      this.targetFog.setHex(0x22131c)
+      this.targetSun.setHex(0xffa694)
+      this.targetBeacon.setHex(0xef4444)
+      this.targetFogDensity = 0.0026
       this.targetSunIntensity = 2.0
       this.dustRate = 0.025
-      this.floodHeadMat.emissiveIntensity = 0.9
-      this.floodConeMat.opacity = 0.075
+      this.floodHeadMat.emissiveIntensity = 0.95
+      this.floodConeMat.opacity = 0.068
     } else if (wave === 2) {
-      this.targetBg.setHex(0xa89d8d)
-      this.targetFog.setHex(0xad9f8c)
-      this.targetSun.setHex(0xffbc78)
-      this.targetBeacon.setHex(0xe88a2c)
+      this.targetBg.setHex(0x131926)
+      this.targetFog.setHex(0x181f2e)
+      this.targetSun.setHex(0xffcf96)
+      this.targetBeacon.setHex(0xf59e0b)
+      this.targetFogDensity = 0.0023
+      this.targetSunIntensity = 2.15
+      this.dustRate = 0.016
+      this.floodHeadMat.emissiveIntensity = 0.75
+      this.floodConeMat.opacity = 0.052
+    } else {
+      this.targetBg.setHex(0x0d1524)
+      this.targetFog.setHex(0x111b2c)
+      this.targetSun.setHex(0xd8e8ff)
+      this.targetBeacon.setHex(0x38bdf8)
       this.targetFogDensity = 0.0021
       this.targetSunIntensity = 2.25
-      this.dustRate = 0.016
-      this.floodHeadMat.emissiveIntensity = 0.65
-      this.floodConeMat.opacity = 0.06
-    } else {
-      this.targetBg.setHex(0xb8b2a2)
-      this.targetFog.setHex(0xbdb5a3)
-      this.targetSun.setHex(0xffd2a0)
-      this.targetBeacon.setHex(0xe89b32)
-      this.targetFogDensity = 0.0019
-      this.targetSunIntensity = 2.4
       this.dustRate = 0.01
-      this.floodHeadMat.emissiveIntensity = 0.35
-      this.floodConeMat.opacity = 0.045
+      this.floodHeadMat.emissiveIntensity = 0.55
+      this.floodConeMat.opacity = 0.04
     }
   }
 
