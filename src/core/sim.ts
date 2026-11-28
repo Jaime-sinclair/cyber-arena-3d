@@ -340,14 +340,16 @@ export class Sim {
 
   /** Threat-weighted target priority (lower = higher priority). */
   private targetPriorityScore(p: PlayerState, e: Enemy): number {
+    if (e.hp <= 0) return Infinity
     const d = Math.hypot(e.x - p.x, e.z - p.z)
+    const dangerBoost = d < 16 ? (16 - d) * 1.1 : 0
     const threatBoost = (e.windup > 0 ? 18 : 0) + (e.kind === 'ELITE' ? 6 : e.kind === 'RUNNER' ? 4 : e.kind === 'FLANKER' ? 3 : 0)
     const progressBoost = e.ti > 0 ? 8 : 0
     const preferBoost = this.preferredIds.get(p.id) === e.id ? 26 : 0
     // Slightly prioritize enemies approaching from the lower (+Z) side so they don't slip under the HUD.
     const lowerBias = e.z > p.z + 6 ? 4 : 0
     const partnerLocked = this.players.some(o => o.id !== p.id && o.alive && o.lockId === e.id) ? 14 : 0
-    return d - threatBoost - progressBoost - preferBoost - lowerBias + partnerLocked
+    return d - dangerBoost - threatBoost - progressBoost - preferBoost - lowerBias + partnerLocked
   }
 
   /** Cycle recommended standby target manually when unlocked (never interrupts an active sequence). */
@@ -1041,28 +1043,33 @@ export class Sim {
         // Prevent enemies from relentlessly shoving into an invulnerable player.
         const keepOut = tgt.inv > 0 && dist < PLAYER_RADIUS + def.radius + 2.4
 
+        // Lateral approach slot fanning so packs spread cleanly into combat lanes rather than marching single-file.
+        const slotBias = !def.boss && dist > 15 ? ((e.id % 5) - 2) * 0.14 : 0
+
         if (e.kind === 'ELITE') {
           // Tactical range-keeper: approach to ~28 units, then strafe.
           const radial = keepOut ? -0.4 : dist > 34 ? 1 : dist < 22 ? -0.55 : 0.1
-          const strafe = (dist < 40 ? 0.8 : 0.25) * e.flankSign
+          const strafe = (dist < 40 ? 0.8 : 0.25) * e.flankSign + slotBias * 0.4
           desVx = (nx * radial - nz * strafe) * sp
           desVz = (nz * radial + nx * strafe) * sp
         } else if (e.kind === 'FLANKER') {
           // Wide curved flank arc that tightens as it closes in.
           const radial = keepOut ? -0.2 : 1
           const arc = dist > 26 ? 0.85 : dist > 12 ? 0.55 : 0.2
-          desVx = (nx * radial - nz * arc * e.flankSign) * sp
-          desVz = (nz * radial + nx * arc * e.flankSign) * sp
+          const tangent = arc * e.flankSign + slotBias * 0.5
+          desVx = (nx * radial - nz * tangent) * sp
+          desVz = (nz * radial + nx * tangent) * sp
         } else if (e.kind === 'RUNNER') {
           // Aggressive fast approach with agile weave at mid-range.
           const radial = keepOut ? -0.2 : 1
           const weave = dist > 10 && dist < 44 ? Math.sin(this.time * 3.5 + e.id * 1.7) * 0.35 * e.flankSign : 0
-          desVx = (nx * radial - nz * weave) * sp
-          desVz = (nz * radial + nx * weave) * sp
+          const tangent = weave + slotBias
+          desVx = (nx * radial - nz * tangent) * sp
+          desVz = (nz * radial + nx * tangent) * sp
         } else {
           // GRUNT (heavy) & BOSS: steady, purposeful advance.
           const radial = keepOut ? 0 : 1
-          const flank = !def.boss && dist > 16 ? 0.14 * e.flankSign : 0
+          const flank = (!def.boss && dist > 16 ? 0.14 * e.flankSign : 0) + slotBias * 0.8
           desVx = (nx * radial - nz * flank) * sp
           desVz = (nz * radial + nx * flank) * sp
         }
@@ -1136,6 +1143,26 @@ export class Sim {
               const goUp = topClear + (e.flankSign < 0 ? -2 : 2) < botClear
               desVz += (goUp ? -1 : 1) * sp * 1.15
             }
+          }
+        }
+
+        // Predictive explosive-barrel avoidance + arena wall un-pinning.
+        if (!def.boss) {
+          for (const q of this.props) {
+            if (!q.alive || !q.expl) continue
+            const qx = e.x - q.x
+            const qz = e.z - q.z
+            const qSafe = q.r + def.radius + 4.2
+            const qd2 = qx * qx + qz * qz
+            if (qd2 > 1e-4 && qd2 < qSafe * qSafe) {
+              const qd = Math.sqrt(qd2)
+              const str = ((qSafe - qd) / qSafe) * sp * 1.15
+              desVx += (qx / qd) * str
+              desVz += (qz / qd) * str
+            }
+          }
+          if ((Math.abs(e.x) > ARENA - 7 || Math.abs(e.z) > ARENA - 7) && Math.hypot(e.vx, e.vz) < sp * 0.25) {
+            e.flankSign = -e.flankSign
           }
         }
       }

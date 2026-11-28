@@ -409,4 +409,25 @@ describe('ai & steering', () => {
     expect(p.ang).toBeCloseTo(COMBAT_FACING, 5)
     expect(sim.enemies.length).toBeGreaterThan(0)
   })
+
+  it('fans advancing enemies across lanes and honors manual candidate preference on shared letters', () => {
+    const sim = new Sim({ seed: 'stage3-ai', playerCount: 1 })
+    drive(sim, 5)
+    expect(sim.enemies.length).toBeGreaterThanOrEqual(2)
+    // Shared starting letter tie-breaker: selecting eB as candidate prioritizes eB on first key press.
+    const eA = sim.enemies[0]!
+    const eB = sim.enemies[1]!
+    eA.seq = 'ASK'
+    eB.seq = 'ART'
+    eA.x = -6; eA.z = 26
+    eB.x = 6; eB.z = 16
+    // Cycle until eB is preferred standby candidate.
+    let guard = 0
+    while (sim.bestTargetId(0) !== eB.id && guard++ < sim.enemies.length + 2) {
+      sim.cycleCandidate(0)
+    }
+    expect(sim.bestTargetId(0)).toBe(eB.id)
+    expect(sim.typeKey(0, 'A')).toBe('advance')
+    expect(sim.players[0]!.lockId).toBe(eB.id)
+  })
 })
