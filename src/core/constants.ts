@@ -33,6 +33,7 @@ export type GamePhase = 'COMBAT' | 'INTERMISSION' | 'ACTIVATING'
 export const HEALTH_PICKUP_AMOUNT = 6
 export const ARMOR_PICKUP_AMOUNT = 5
 export const INTERMISSION_DURATION = 25
+export const ACTIVATING_DURATION = 1.1
 export const CHECKPOINT_X = 0
 export const CHECKPOINT_Z = -34
 export const CHECKPOINT_RADIUS = 5.5

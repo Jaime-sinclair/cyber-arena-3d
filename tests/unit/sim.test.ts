@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Sim, pickKind } from '../../src/core/sim'
-import { COMBAT_ANCHOR_Z, COMBAT_FACING, KEYS, KINDS, OBSTACLES } from '../../src/core/constants'
+import { CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, KEYS, KINDS, OBSTACLES } from '../../src/core/constants'
 import { emptyInput } from '../../src/core/types'
 import { RNG } from '../../src/core/rng'
 
@@ -366,5 +366,47 @@ describe('ai & steering', () => {
     e2.y = 0
     drive(sim, 1)
     expect(p.hp).toBe(15)
+  })
+
+  it('activates next wave via checkpoint typing cleanly without polluting combat stats', () => {
+    const sim = new Sim({ seed: 'cp-activate', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+    const correctBefore = p.correct
+    const wrongBefore = p.wrong
+
+    sim.debugEnterIntermission(2)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.atCheckpoint()).toBe(false)
+
+    // Typing away from checkpoint must be ignored.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'W' }])
+    expect(sim.activationProgress).toBe(0)
+
+    // Move player to checkpoint terminal.
+    p.x = CHECKPOINT_X
+    p.z = CHECKPOINT_Z
+    expect(sim.atCheckpoint()).toBe(true)
+
+    // Mistyping resets checkpoint sequence ONLY — must never count as a combat miss.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'Z' }])
+    expect(sim.activationProgress).toBe(0)
+    expect(p.wrong).toBe(wrongBefore)
+
+    // Type "WAVE2" (auto-skipping space cleanly) -> enters ACTIVATING then returns to COMBAT Wave 2.
+    for (const ch of ['W', 'A', 'V', 'E', '2']) {
+      sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+    }
+    expect(sim.phase).toBe('ACTIVATING')
+    expect(p.correct).toBe(correctBefore)
+    expect(p.wrong).toBe(wrongBefore)
+
+    // Finish the cinematic transition (~1.1s).
+    drive(sim, 80)
+    expect(sim.phase).toBe('COMBAT')
+    expect(sim.wave).toBe(2)
+    expect(p.z).toBe(COMBAT_ANCHOR_Z)
+    expect(p.ang).toBeCloseTo(COMBAT_FACING, 5)
+    expect(sim.enemies.length).toBeGreaterThan(0)
   })
 })

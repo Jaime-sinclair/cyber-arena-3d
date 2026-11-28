@@ -148,6 +148,8 @@ export type SimEvent =
   | { t: 'seq'; id: number; seq: string; kind: EnemyKind }
   | { t: 'pickup'; p: number; x: number; z: number; kind?: PickupKind }
   | { t: 'phase'; phase: GamePhase; nextWave: number; duration: number }
+  | { t: 'cp_hit'; progress: number }
+  | { t: 'cp_miss' }
   | { t: 'shot'; id?: number; x: number; z: number; kind: EnemyKind }
   | { t: 'windup'; id: number; x: number; z: number; kind: EnemyKind }
   | { t: 'shock'; x: number; z: number }
@@ -212,6 +214,16 @@ export interface ViewBullet { x: number; z: number; dx: number; dz: number }
 export interface ViewShock { x: number; z: number; r: number }
 export interface ViewPickup { x: number; z: number; kind: PickupKind }
 
+export interface ViewCheckpoint {
+  x: number
+  z: number
+  radius: number
+  reached: boolean
+  phrase: string
+  progress: number
+  dist: number
+}
+
 export interface ViewModel {
   time: number
   wave: number
@@ -221,6 +233,7 @@ export interface ViewModel {
   intermissionT?: number
   intermissionMax?: number
   nextWave?: number
+  checkpoint?: ViewCheckpoint
   players: ViewPlayer[]
   enemies: ViewEnemy[]
   bullets: ViewBullet[]
@@ -274,6 +287,8 @@ export interface Snapshot {
   ph?: GamePhase
   pt?: number
   nw?: number
+  /** Checkpoint state: [reached (0/1), activationProgress] (optional for protocol compat). */
+  cp?: [number, number]
   bh: number
   bmx: number
 }

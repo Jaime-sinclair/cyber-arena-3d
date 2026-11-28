@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import {
-  FIXED_DT, KEYS, KILL_MSGS, KINDS,
+  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS,
 } from '../core/constants'
 import { Sim } from '../core/sim'
 import { randomCode } from '../core/rng'
@@ -97,8 +97,12 @@ export class Session {
   private lockFeedbackId = -1
   private manualCandidateId = -1
   private fireFlashT = 0
-  private localAng = Math.PI / 2
+  private localAng = Math.PI
   private lockLookTarget: { x: number; z: number } | null = null
+  private readonly checkpointGroup: THREE.Group
+  private readonly checkpointRingMat: THREE.MeshBasicMaterial
+  private readonly checkpointBeamMat: THREE.MeshBasicMaterial
+  private readonly checkpointRings: THREE.Mesh[] = []
 
   private frameMsEma = 16
   private qualityChecked = false
@@ -130,6 +134,32 @@ export class Session {
     })
     this.propFx = new PropRenderer(cfg.renderer.scene, (x, y, z, color, n, power) =>
       this.vfx.sparkBurst(x, y, z, color, n, power))
+
+    // Futuristic holographic checkpoint terminal (shown only during wave intermission).
+    this.checkpointGroup = new THREE.Group()
+    this.checkpointGroup.position.set(CHECKPOINT_X, 0, CHECKPOINT_Z)
+    this.checkpointGroup.visible = false
+    const padBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(CHECKPOINT_RADIUS * 0.72, CHECKPOINT_RADIUS * 0.84, 0.35, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0e1826, roughness: 0.35, metalness: 0.78 }),
+    )
+    padBase.position.y = 0.18
+    this.checkpointRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    this.checkpointBeamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+    const perimeterRing = new THREE.Mesh(new THREE.RingGeometry(CHECKPOINT_RADIUS - 0.35, CHECKPOINT_RADIUS, 48), this.checkpointRingMat)
+    perimeterRing.rotation.x = -Math.PI / 2
+    perimeterRing.position.y = 0.12
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.2, 16, 20, 1, true), this.checkpointBeamMat)
+    beam.position.y = 8
+    const holo1 = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.1, 8, 32), this.checkpointRingMat)
+    holo1.position.y = 4.2
+    holo1.rotation.x = Math.PI * 0.35
+    const holo2 = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.08, 8, 32), this.checkpointRingMat)
+    holo2.position.y = 6.2
+    holo2.rotation.y = Math.PI * 0.25
+    this.checkpointRings.push(holo1, holo2)
+    this.checkpointGroup.add(padBase, perimeterRing, beam, holo1, holo2)
+    cfg.renderer.scene.add(this.checkpointGroup)
 
     // Player actors.
     const playerCount = this.host || this.client ? 2 : 1
@@ -194,7 +224,12 @@ export class Session {
     if (k === ' ') {
       e.preventDefault()
       if (this.paused) return
-      this.jumpQueued = true
+      const cp = this.lastVM?.checkpoint
+      if (this.lastVM?.phase === 'INTERMISSION' && cp?.reached && cp.phrase[cp.progress] === ' ') {
+        this.pendingKey = ' '
+      } else {
+        this.jumpQueued = true
+      }
       return
     }
     if (e.key === 'Shift') {
@@ -216,8 +251,15 @@ export class Session {
       return
     }
     const ch = e.key.length === 1 ? e.key.toUpperCase() : ''
-    if (!ch || !KEYS.includes(ch)) return
-    if (this.paused || this.lastVM?.phase === 'INTERMISSION') return
+    if (!ch) return
+    if (this.paused || this.lastVM?.phase === 'ACTIVATING') return
+    if (this.lastVM?.phase === 'INTERMISSION') {
+      if (this.lastVM.checkpoint?.reached && /^[A-Z0-9]$/.test(ch)) {
+        this.pendingKey = ch
+      }
+      return
+    }
+    if (!KEYS.includes(ch)) return
     this.pendingKey = ch
     this.predictFireFeedback(ch)
   }
@@ -457,6 +499,17 @@ export class Session {
       intermissionT: sim.intermissionT,
       intermissionMax: sim.intermissionMax,
       nextWave: sim.nextWave,
+      checkpoint: sim.phase === 'INTERMISSION' || sim.phase === 'ACTIVATING'
+        ? {
+          x: CHECKPOINT_X,
+          z: CHECKPOINT_Z,
+          radius: CHECKPOINT_RADIUS,
+          reached: sim.atCheckpoint(),
+          phrase: sim.activationPhrase(),
+          progress: sim.activationProgress,
+          dist: sim.checkpointDist(this.localId),
+        }
+        : undefined,
       players,
       enemies,
       bullets: sim.bullets.map(b => ({ x: b.x, z: b.z, dx: b.dx, dz: b.dz })),
@@ -602,9 +655,25 @@ export class Session {
           this.manualCandidateId = -1
           this.cfg.audio.sfx('wave')
           this.screens.toast('WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
+        } else if (e.phase === 'ACTIVATING') {
+          this.held.clear()
+          this.cfg.audio.sfx('checkpoint')
+          this.vfx.ring(CHECKPOINT_X, CHECKPOINT_Z, 0x34d399)
+          this.vfx.sparkBurst(CHECKPOINT_X, 3.5, CHECKPOINT_Z, 0x38bdf8, 28, 1.4)
+          this.screens.toast(`WAVE ${e.nextWave} ACTIVATED — RETURNING TO COMBAT POSITION`, 'ok')
         } else {
           this.held.clear()
         }
+        break
+      }
+      case 'cp_hit': {
+        this.cfg.audio.hitKey(e.progress + 3)
+        this.vfx.sparkBurst(CHECKPOINT_X, 4, CHECKPOINT_Z, 0x34d399, 10, 0.7)
+        break
+      }
+      case 'cp_miss': {
+        this.cfg.audio.sfx('miss')
+        this.hud.flashCheckpointError()
         break
       }
       case 'windup': {
@@ -858,6 +927,8 @@ export class Session {
     this.syncShocks(vm, dt)
     // Pickups.
     this.syncPickups(vm, dt)
+    // Holographic Checkpoint Terminal (visible during intermission/activation).
+    this.syncCheckpoint(vm, dt)
     // Bubbles.
     this.syncBubbles(vm, dt)
     // Dynamic combat-physics props (barrels, crates).
@@ -954,6 +1025,27 @@ export class Session {
       g.position.set(p.x, 1.9 + Math.sin(t * 3 + i) * 0.35, p.z)
       g.rotation.y += dt * 3
     })
+  }
+
+  private syncCheckpoint(vm: ViewModel, dt: number): void {
+    const show = vm.phase === 'INTERMISSION' || vm.phase === 'ACTIVATING'
+    this.checkpointGroup.visible = show
+    if (!show) return
+    const ready = !!vm.checkpoint?.reached || vm.phase === 'ACTIVATING'
+    const col = ready ? 0x34d399 : 0x38bdf8
+    this.checkpointRingMat.color.setHex(col)
+    this.checkpointBeamMat.color.setHex(col)
+    this.checkpointBeamMat.opacity = ready ? 0.28 : 0.16
+    const h0 = this.checkpointRings[0]
+    const h1 = this.checkpointRings[1]
+    if (h0) {
+      h0.rotation.z += dt * (ready ? 2.4 : 1.1)
+      h0.rotation.y += dt * 0.7
+    }
+    if (h1) {
+      h1.rotation.x += dt * (ready ? -2.2 : -1.0)
+      h1.rotation.z += dt * 0.9
+    }
   }
 
   private syncBubbles(vm: ViewModel, _dt: number): void {

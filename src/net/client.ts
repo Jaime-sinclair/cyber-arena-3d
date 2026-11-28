@@ -5,7 +5,7 @@
  * snapshots ~120ms behind live.
  */
 import { movePlayerBody } from '../core/sim'
-import { ARMOR_INITIAL, ARMOR_MAX, COMBAT_ANCHOR_Z, COMBAT_FACING, HP_MAX, INTERP_DELAY, OBSTACLES } from '../core/constants'
+import { ARMOR_INITIAL, ARMOR_MAX, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, HP_MAX, INTERP_DELAY, OBSTACLES } from '../core/constants'
 import type { Bubble, EnemyKind, InputState, PickupKind, SimEvent, Snapshot, ViewModel } from '../core/types'
 import { ENEMY_KIND_ORDER, emptyInput } from '../core/types'
 import type { Transport } from './transport'
@@ -235,6 +235,8 @@ export class NetClient {
       rot: p[5],
     }))
 
+    const nw = s1.nw ?? s1.w + 1
+    const cp = s1.cp
     return {
       time: s1.tm,
       wave: s1.w,
@@ -242,7 +244,18 @@ export class NetClient {
       over: s1.ov,
       phase: s1.ph ?? 'COMBAT',
       intermissionT: s1.pt ?? 0,
-      nextWave: s1.nw ?? s1.w + 1,
+      nextWave: nw,
+      checkpoint: s1.ph === 'INTERMISSION' || s1.ph === 'ACTIVATING'
+        ? {
+          x: CHECKPOINT_X,
+          z: CHECKPOINT_Z,
+          radius: CHECKPOINT_RADIUS,
+          reached: (cp?.[0] ?? 0) === 1,
+          phrase: `WAVE ${nw}`,
+          progress: cp?.[1] ?? 0,
+          dist: Math.hypot(CHECKPOINT_X - this.self.x, CHECKPOINT_Z - this.self.z),
+        }
+        : undefined,
       players: [
         {
           id: 1, x: this.self.x, z: this.self.z, y: this.self.y, ang: this.self.ang,

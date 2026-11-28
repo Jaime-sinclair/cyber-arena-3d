@@ -52,6 +52,20 @@ export class Hud {
   private readonly currRemainEl: HTMLElement
   private readonly currAccEl: HTMLElement
   private readonly currFill: HTMLElement
+  private readonly metersEl: HTMLElement
+  private readonly statsEl: HTMLElement
+  private readonly currPanel: HTMLElement
+  private readonly hintEl: HTMLElement
+  private readonly interBanner: HTMLElement
+  private readonly interTimerEl: HTMLElement
+  private readonly interMetaEl: HTMLElement
+  private readonly interArrowEl: HTMLElement
+  private readonly interDirText: HTMLElement
+  private readonly cpPrompt: HTMLElement
+  private readonly cpPhraseEl: HTMLElement
+  private readonly cpFill: HTMLElement
+  private cpErrTimer = 0
+  private cpStateKey = ''
   private cache = new Map<string, string>()
   private partnerVisible = false
 
@@ -130,9 +144,11 @@ export class Hud {
     ob.append(this.overclockFill)
     oc.append(ob)
     meters.append(threat, oc)
+    this.metersEl = meters
 
     // Left rail: run stats
     const st = el('div', 'u runstats')
+    this.statsEl = st
     this.killsEl = el('b', '', '0')
     this.wpmEl = el('b', '', '0')
     st.append(el('span', '', 'KILLS '), this.killsEl, el('br'), el('span', '', 'WPM/ACC '), this.wpmEl)
@@ -147,6 +163,7 @@ export class Hud {
 
     // Right rail: curriculum progression placard
     const curr = el('div', 'u p curr-panel')
+    this.currPanel = curr
     const currHead = el('div', 'curr-head')
     currHead.append(el('span', 'hud-label', 'CURRICULUM'))
     this.currLevelEl = el('b', 'curr-level', 'BEGINNER')
@@ -185,18 +202,45 @@ export class Hud {
     this.targetEl = el('b', '', '-')
     this.tkPlate.append(this.targetEl, el('small', '', 'NEXT KEY'))
 
+    // Intermission recovery timer + directional checkpoint tracker (hidden during combat)
+    this.interBanner = el('div', 'u p inter-banner')
+    this.interBanner.style.display = 'none'
+    this.interTimerEl = el('b', 'inter-timer', 'RECOVERY 25S')
+    this.interMetaEl = el('span', 'inter-meta', 'COLLECT HEALTH & ARMOR')
+    const cpNav = el('div', 'inter-nav')
+    this.interArrowEl = el('span', 'inter-arrow', '▲')
+    this.interDirText = el('span', 'inter-dir', 'CHECKPOINT 80M')
+    cpNav.append(this.interArrowEl, this.interDirText)
+    this.interBanner.append(this.interTimerEl, this.interMetaEl, cpNav)
+
+    // Checkpoint type-to-activate terminal overlay (hidden until checkpoint reached)
+    this.cpPrompt = el('div', 'u p cp-prompt')
+    this.cpPrompt.style.display = 'none'
+    this.cpPrompt.append(el('span', 'cp-head', 'NEXT WAVE READY'))
+    this.cpPhraseEl = el('div', 'cp-phrase')
+    const cpBar = el('div', 'cp-bar')
+    this.cpFill = el('i')
+    cpBar.append(this.cpFill)
+    this.cpPrompt.append(this.cpPhraseEl, cpBar, el('small', 'cp-sub', 'ACTIVATE COMBAT SEQUENCE'))
+
     // Status line + controls hint
     const bottom = el('div', 'u hud-bottom')
     this.statusEl = el('div', 'p status', 'RANGE HOT')
     const hint = el('div', 'p hint', 'HOME ROW ANCHORED · SPACE JUMP · SHIFT SPRINT · TAB CAMERA · ESC PAUSE')
+    this.hintEl = hint
     bottom.append(this.statusEl, hint)
 
     const pauseBtn = el('button', 'u pause-btn', 'II')
     pauseBtn.setAttribute('aria-label', 'Pause')
     pauseBtn.addEventListener('click', cb.onPause)
 
-    this.root.append(tl, tc, tr, this.bossBar, this.comboWrap, meters, st, this.partnerChip, curr, this.camChip, modeChip, this.tkPlate, bottom, pauseBtn)
+    this.root.append(tl, tc, tr, this.bossBar, this.interBanner, this.comboWrap, meters, st, this.partnerChip, curr, this.camChip, modeChip, this.tkPlate, this.cpPrompt, bottom, pauseBtn)
     parent.append(this.root)
+  }
+
+  flashCheckpointError(): void {
+    this.cpErrTimer = performance.now() + 340
+    this.cpPrompt.classList.add('err')
   }
 
   private set(node: HTMLElement, key: string, value: string): void {
@@ -252,9 +296,64 @@ export class Hud {
     this.bossBar.style.display = boss ? 'block' : 'none'
     if (boss) this.bossFill.style.width = `${Math.max(0, vm.bossHp / vm.bossMax) * 100}%`
 
-    // Target key: locked enemy, else threat-prioritized candidate, else first.
-    const intermission = vm.phase === 'INTERMISSION'
-    this.tkPlate.style.display = intermission ? 'none' : 'block'
+    // Phase-adaptive HUD: combat clutter de-emphasizes during exploration intermission.
+    const phase = vm.phase ?? 'COMBAT'
+    const intermission = phase === 'INTERMISSION'
+    const activating = phase === 'ACTIVATING'
+    const cp = vm.checkpoint
+    this.tkPlate.style.display = intermission || activating ? 'none' : 'block'
+    this.comboWrap.classList.toggle('dim', intermission || activating)
+    this.metersEl.classList.toggle('dim', intermission || activating)
+    this.statsEl.classList.toggle('dim', intermission || activating)
+    this.currPanel.classList.toggle('dim', intermission || activating)
+
+    this.interBanner.style.display = intermission ? 'flex' : 'none'
+    if (intermission) {
+      const rem = Math.max(0, Math.ceil(vm.intermissionT ?? 0))
+      this.set(this.interTimerEl, 'itmr', `RECOVERY WINDOW ${rem}S`)
+      this.interBanner.classList.toggle('warn', rem <= 10 && rem > 5)
+      this.interBanner.classList.toggle('danger', rem <= 5)
+      const hpPk = vm.pickups.filter(x => x.kind === 'HEALTH').length
+      const armPk = vm.pickups.filter(x => x.kind === 'ARMOR').length
+      this.set(this.interMetaEl, 'imeta', `PICKUPS: ${hpPk} MED · ${armPk} ARMOR`)
+      if (cp && p) {
+        const dx = cp.x - p.x
+        const dz = cp.z - p.z
+        const angDeg = Math.round((Math.atan2(dx, -dz) * 180) / Math.PI)
+        this.interArrowEl.style.transform = `rotate(${angDeg}deg)`
+        this.interBanner.classList.toggle('ready', cp.reached)
+        this.set(this.interDirText, 'idir', cp.reached ? 'CHECKPOINT REACHED' : `CHECKPOINT · ${Math.round(cp.dist)}M`)
+      }
+    }
+
+    const showCpPrompt = intermission && !!cp?.reached
+    this.cpPrompt.style.display = showCpPrompt ? 'flex' : 'none'
+    if (showCpPrompt && cp) {
+      if (this.cpErrTimer > 0 && performance.now() > this.cpErrTimer) {
+        this.cpErrTimer = 0
+        this.cpPrompt.classList.remove('err')
+      }
+      const key = `${cp.phrase}|${cp.progress}`
+      if (key !== this.cpStateKey) {
+        this.cpStateKey = key
+        this.cpPhraseEl.textContent = 'TYPE: '
+        for (let i = 0; i < cp.phrase.length; i++) {
+          const sp = document.createElement('span')
+          const ch = cp.phrase[i]!
+          sp.textContent = ch === ' ' ? '␣' : ch
+          if (i < cp.progress) sp.className = 'ch-done'
+          else if (i === cp.progress) sp.className = 'ch-cur'
+          else sp.className = 'ch-todo'
+          this.cpPhraseEl.appendChild(sp)
+        }
+        const pct = cp.phrase.length > 0 ? Math.round((cp.progress / cp.phrase.length) * 100) : 0
+        this.cpFill.style.width = `${pct}%`
+      }
+    } else {
+      this.cpErrTimer = 0
+      this.cpPrompt.classList.remove('err')
+    }
+
     const lock = vm.enemies.find(e => e.id === vm.lockId)
     const cand = vm.candidateId !== undefined && vm.candidateId >= 0 ? vm.enemies.find(e => e.id === vm.candidateId) : undefined
     const target = lock ?? cand ?? vm.enemies[0]
@@ -272,19 +371,25 @@ export class Hud {
       this.currFill.style.width = `${Math.round(c.levelProgress * 100)}%`
     }
 
+    this.set(this.hintEl, 'hint', intermission
+      ? 'ARROW KEYS MOVE · SPACE JUMP · SHIFT SPRINT · REACH CHECKPOINT'
+      : 'HOME ROW ANCHORED · SPACE JUMP · SHIFT SPRINT · TAB CAMERA · ESC PAUSE')
+
     const status = vm.over === 1
       ? 'RANGE CLEAR'
       : vm.over === 2
         ? 'OPERATOR DOWN'
-        : intermission
-          ? `EXPLORE ARENA · COLLECT HEALTH & ARMOR (${Math.ceil(vm.intermissionT ?? 0)}S)`
-          : (p?.combo ?? 0) >= 7
-            ? `ADRENALINE RUSH ${p!.combo}x`
-            : vm.wave === 2
-              ? 'GUNNERS: MULTI-LETTER WORDS'
-              : vm.wave === 3
-                ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
-                : 'RANGE HOT'
+        : activating
+          ? `DEPLOYING WAVE ${vm.nextWave ?? vm.wave + 1}…`
+          : intermission
+            ? (cp?.reached ? `TYPE "${cp.phrase}" TO ACTIVATE` : `EXPLORE ARENA · REACH CHECKPOINT (${Math.ceil(vm.intermissionT ?? 0)}S)`)
+            : (p?.combo ?? 0) >= 7
+              ? `ADRENALINE RUSH ${p!.combo}x`
+              : vm.wave === 2
+                ? 'GUNNERS: MULTI-LETTER WORDS'
+                : vm.wave === 3
+                  ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
+                  : 'RANGE HOT'
     this.set(this.statusEl, 'status', status)
 
     if (this.partnerVisible && vm.players[1]) {

@@ -13,7 +13,8 @@
 import { RNG } from './rng'
 import { blastImpulse, stepProps, wakeProp, PROP_MASS } from './physics'
 import {
-  ARENA, ARMOR_INITIAL, ARMOR_MAX, ARMOR_PICKUP_AMOUNT, BULLET_LIFE,
+  ACTIVATING_DURATION, ARENA, ARMOR_INITIAL, ARMOR_MAX, ARMOR_PICKUP_AMOUNT, BULLET_LIFE,
+  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z,
   COMBAT_ANCHOR_Z, COMBAT_FACING, COMBO_SCORE_CAP, COMBO_SCORE_PER, COMBO_SPEED_MAX, COMBO_SPEED_PER,
   COMBO_WINDOW, DASH_CD, DASH_INV, DASH_MULT, DASH_TIME, GRAVITY, HEALTH_PICKUP_AMOUNT, HIT_DAMAGE, HP_MAX,
   INTERMISSION_DURATION, INV_TIME, JUMP_VY,
@@ -212,6 +213,9 @@ export class Sim {
   intermissionMax = INTERMISSION_DURATION
   nextWave = 2
   pendingWave: number | null = null
+  activationProgress = 0
+  private activatingT = 0
+  private readonly returnStarts = new Map<number, { x: number; z: number; ang: number }>()
   kills = 0
   over: 0 | 1 | 2 = 0
   boss: Enemy | null = null
@@ -519,6 +523,7 @@ export class Sim {
     this.phase = 'INTERMISSION'
     this.nextWave = nextWave
     this.pendingWave = null
+    this.activationProgress = 0
     this.intermissionT = INTERMISSION_DURATION
     this.intermissionMax = INTERMISSION_DURATION
     this.bullets.length = 0
@@ -530,6 +535,52 @@ export class Sim {
     }
     this.spawnIntermissionPickups()
     this.events.push({ t: 'phase', phase: 'INTERMISSION', nextWave, duration: INTERMISSION_DURATION })
+  }
+
+  activationPhrase(): string {
+    return `WAVE ${this.nextWave}`
+  }
+
+  atCheckpoint(): boolean {
+    return this.phase === 'INTERMISSION' &&
+      this.players.some(p => p.alive && Math.hypot(p.x - CHECKPOINT_X, p.z - CHECKPOINT_Z) <= CHECKPOINT_RADIUS)
+  }
+
+  checkpointDist(pid = 0): number {
+    const p = this.players[pid] ?? this.players[0]
+    if (!p) return 0
+    return Math.hypot(CHECKPOINT_X - p.x, CHECKPOINT_Z - p.z)
+  }
+
+  /**
+   * Handle checkpoint terminal activation typing cleanly isolated from combat typing,
+   * accuracy, combos, and vocabulary mastery.
+   */
+  submitActivationChar(_pid: number, rawKey: string): 'ignore' | 'advance' | 'miss' | 'complete' {
+    if (this.phase !== 'INTERMISSION' || !this.atCheckpoint()) return 'ignore'
+    const ch = rawKey.toUpperCase()
+    if (!/^[A-Z0-9 ]$/.test(ch)) return 'ignore'
+    const phrase = this.activationPhrase()
+    const expected = phrase[this.activationProgress]
+    if (!expected) return 'ignore'
+
+    // Forgive omitted spaces seamlessly when typing the digit right after 'WAVE'.
+    if (expected === ' ' && ch !== ' ' && phrase[this.activationProgress + 1] === ch) {
+      this.activationProgress += 2
+    } else if (ch === expected) {
+      this.activationProgress++
+    } else {
+      this.activationProgress = 0
+      this.events.push({ t: 'cp_miss' })
+      return 'miss'
+    }
+
+    this.events.push({ t: 'cp_hit', progress: this.activationProgress })
+    if (this.activationProgress >= phrase.length) {
+      this.beginWaveActivation()
+      return 'complete'
+    }
+    return 'advance'
   }
 
   private spawnIntermissionPickups(): void {
@@ -550,12 +601,35 @@ export class Sim {
     }
   }
 
-  /** Restore combat formation, lock movement, and begin the queued wave. */
-  activateNextWave(): void {
-    if (this.phase === 'COMBAT' || this.over !== 0) return
-    this.phase = 'COMBAT'
+  /** Smooth cinematic transition back to combat formation before spawning next wave. */
+  beginWaveActivation(): void {
+    if (this.phase !== 'INTERMISSION' || this.over !== 0) return
+    this.phase = 'ACTIVATING'
+    this.activatingT = ACTIVATING_DURATION
     this.intermissionT = 0
     this.pickups.length = 0
+    this.bullets.length = 0
+    this.mortars.length = 0
+    this.shocks.length = 0
+    this.returnStarts.clear()
+    for (const p of this.players) {
+      this.returnStarts.set(p.id, { x: p.x, z: p.z, ang: p.ang })
+      p.vx = 0
+      p.vz = 0
+      p.kx = 0
+      p.kz = 0
+      p.y = 0
+      p.vy = 0
+      p.moving = false
+      p.lockId = -1
+    }
+    this.events.push({ t: 'phase', phase: 'ACTIVATING', nextWave: this.nextWave, duration: ACTIVATING_DURATION })
+  }
+
+  private finishActivation(): void {
+    this.phase = 'COMBAT'
+    this.activationProgress = 0
+    this.activatingT = 0
     const total = this.players.length
     for (const p of this.players) {
       p.x = total > 1 ? (p.id === 0 ? -4.5 : 4.5) : 0
@@ -570,6 +644,12 @@ export class Sim {
     }
     this.events.push({ t: 'phase', phase: 'COMBAT', nextWave: this.nextWave, duration: 0 })
     this.startWave(this.nextWave)
+  }
+
+  /** Instant activation helper preserved cleanly for state transitions. */
+  activateNextWave(): void {
+    if (this.phase === 'COMBAT' || this.over !== 0) return
+    this.finishActivation()
   }
 
   /* ------------------------------------------------ combat physics: blasts, chains, mortars ------------------------------------------------ */
@@ -845,7 +925,24 @@ export class Sim {
     this.time += dt
     this.runClock += dt
 
-    // 1. Players: during COMBAT movement is locked (touch-typing); during INTERMISSION arrow keys unlock exploration.
+    // 1. Players: during COMBAT movement is locked; during INTERMISSION arrow keys unlock exploration; during ACTIVATING smoothly return to anchor.
+    if (this.phase === 'ACTIVATING') {
+      this.activatingT = Math.max(0, this.activatingT - dt)
+      const rawT = 1 - this.activatingT / ACTIVATING_DURATION
+      const u = 1 - (1 - rawT) ** 3
+      const total = this.players.length
+      for (const p of this.players) {
+        const s = this.returnStarts.get(p.id) ?? { x: p.x, z: p.z, ang: p.ang }
+        const tx = total > 1 ? (p.id === 0 ? -4.5 : 4.5) : 0
+        p.x = s.x + (tx - s.x) * u
+        p.z = s.z + (COMBAT_ANCHOR_Z - s.z) * u
+        p.ang = lerpAngle(s.ang, COMBAT_FACING, u)
+        p.moving = rawT < 0.96
+      }
+      if (this.activatingT <= 0) this.finishActivation()
+      return
+    }
+
     const intermission = this.phase === 'INTERMISSION'
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i]
@@ -854,7 +951,11 @@ export class Sim {
         ? { ...rawInput, key: null }
         : { ...rawInput, mx: 0, mz: 0 }
       if (!p.alive) continue
-      if (!intermission && inp.key) this.typeKey(p.id, inp.key)
+      if (intermission && rawInput.key) {
+        this.submitActivationChar(p.id, rawInput.key)
+      } else if (!intermission && inp.key) {
+        this.typeKey(p.id, inp.key)
+      }
       p.inv = Math.max(0, p.inv - dt)
       if (p.comboT > 0) {
         p.comboT -= dt
@@ -1222,7 +1323,7 @@ export class Sim {
     // 6. Phase / Spawning.
     if (this.phase === 'INTERMISSION') {
       this.intermissionT = Math.max(0, this.intermissionT - dt)
-      if (this.intermissionT <= 0) this.activateNextWave()
+      if (this.intermissionT <= 0) this.beginWaveActivation()
     } else {
       if (this.pendingWave !== null && this.enemies.length === 0) {
         this.enterIntermission(this.pendingWave)
@@ -1281,6 +1382,7 @@ export class Sim {
       ph: this.phase,
       pt: Math.round(this.intermissionT * 10) / 10,
       nw: this.nextWave,
+      cp: [this.atCheckpoint() ? 1 : 0, this.activationProgress],
       bs: this.bullets.map(b => [
         Math.round(b.x * 100) / 100, Math.round(b.z * 100) / 100,
         Math.round(b.dx * 1000) / 1000, Math.round(b.dz * 1000) / 1000,
@@ -1310,6 +1412,12 @@ export class Sim {
   }
 
   /* ------------------------------------------------ test hooks (used by unit tests only) ------------------------------------------------ */
+
+  /** Directly enter wave intermission (for tests). */
+  debugEnterIntermission(nextWave = 2): void {
+    this.enemies.length = 0
+    this.enterIntermission(nextWave)
+  }
 
   /** Directly kill N enemies without touching the field (drives wave transitions). */
   debugAddKills(n: number, by = 0): void {

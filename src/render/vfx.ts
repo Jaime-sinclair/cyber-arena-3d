@@ -369,9 +369,10 @@ export class VFX {
     this.camLead.x += (leadX - this.camLead.x) * leadK
     this.camLead.y += (leadZ - this.camLead.y) * leadK
 
+    const explore = vm.phase === 'INTERMISSION'
     const pulseAmt = this.pulseT > 0 ? Math.sin((this.pulseT / 0.45) * Math.PI) : 0
-    const targetY = preset.y + this.lowerAssist * 5.2 + this.edgeAssist * 2.4 - combo * 0.1 - pulseAmt * 1.4
-    const targetZ = focus.z + preset.z + this.lowerAssist * 6.0 + this.edgeAssist * 2.2 + this.camLead.y * 0.45 - combo * 0.25
+    const targetY = preset.y + (explore ? 5.5 : 0) + this.lowerAssist * 5.2 + this.edgeAssist * 2.4 - combo * 0.1 - pulseAmt * 1.4
+    const targetZ = focus.z + preset.z + (explore ? 4 : 0) + this.lowerAssist * 6.0 + this.edgeAssist * 2.2 + this.camLead.y * 0.45 - combo * 0.25
 
     this.camBase.x += (focus.x + this.camLead.x * 0.65 - this.camBase.x) * k
     this.camBase.y += (targetY - this.camBase.y) * k
@@ -397,9 +398,10 @@ export class VFX {
     const targetFov = preset.fov + combo * 0.6 + this.lowerAssist * 4.5 + this.edgeAssist * 3.5 + shakeAmt * 4.5 - pulseAmt * 2.5
     this.camera.fov += (targetFov - this.camera.fov) * k
     this.camera.updateProjectionMatrix()
+    const lookAhead = explore ? preset.lookAhead * 0.42 : preset.lookAhead
     this.camLook.x += (focus.x + this.camLead.x - this.camLook.x) * k
     this.camLook.y += (preset.lookY + focus.y * 0.4 - this.dip * 0.4 - this.camLook.y) * k
-    this.camLook.z += (focus.z - preset.lookAhead + this.camLead.y - this.camLook.z) * k
+    this.camLook.z += (focus.z - lookAhead + this.camLead.y - this.camLook.z) * k
     this.camera.lookAt(this.camLook)
     // Gentle camera roll response on lateral look-ahead + trauma shake.
     this.camera.rotation.z += 0.055 * shakeAmt * Math.sin(this.traumaT * 1.1) - this.camLead.x * 0.0025
