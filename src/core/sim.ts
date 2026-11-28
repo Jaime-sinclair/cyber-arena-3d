@@ -517,6 +517,10 @@ export class Sim {
     }
     if (e.kind === 'BOSS') {
       this.boss = null
+      this.bullets.length = 0
+      this.mortars.length = 0
+      this.shocks.length = 0
+      if (by) by.score += 500
       this.finish(true)
     }
     const w = this.kills < WAVE2_KILLS ? 1 : this.kills < WAVE3_KILLS ? 2 : 3
@@ -862,10 +866,17 @@ export class Sim {
         }
       }
     }
-    // Shockwaves — every phase.
+    // Shockwaves — telegraphed windup 0.45s before release in every phase.
     b.patternCd -= dt
+    if (b.patternCd <= 0.45 && b.patternCd > 0 && b.windup <= 0) {
+      b.windup = 0.45
+      this.events.push({ t: 'windup', id: b.id, x: b.x, z: b.z, kind: b.kind })
+    }
+    if (b.windup > 0) b.windup = Math.max(0, b.windup - dt)
     if (b.patternCd <= 0) {
       b.patternCd = Math.max(2.8, 5 - (1 - b.hp / b.maxhp) * 2)
+      b.windup = 0
+      b.recover = 0.35
       this.shocks.push({ x: b.x, z: b.z, r: 2 })
       this.events.push({ t: 'shock', x: b.x, z: b.z })
     }

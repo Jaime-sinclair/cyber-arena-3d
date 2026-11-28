@@ -447,4 +447,30 @@ describe('ai & steering', () => {
     const killEv = sim.events.find(ev => ev.t === 'kill') as { milestone?: boolean } | undefined
     expect(killEv?.milestone).toBe(true)
   })
+
+  it('telegraphs boss shockwaves with windup before release and clears hazards on defeat', () => {
+    const sim = new Sim({ seed: 'stage8-boss', playerCount: 1 })
+    drive(sim, 3)
+    sim.debugAddKills(100)
+    sim.events.length = 0
+    // Step 4.2 seconds: boss shockwave triggers windup event prior to shockwave release.
+    drive(sim, 260)
+    const windupIdx = sim.events.findIndex(ev => ev.t === 'windup' && ev.kind === 'BOSS')
+    const shockIdx = sim.events.findIndex(ev => ev.t === 'shock')
+    expect(windupIdx).toBeGreaterThanOrEqual(0)
+    expect(shockIdx).toBeGreaterThan(windupIdx)
+
+    // Defeating the boss clears active hazards cleanly.
+    const boss = sim.boss!
+    while (sim.boss) {
+      for (const ch of boss.seq) {
+        if (!sim.boss) break
+        sim.debugTypeAt(0, ch, boss.id)
+      }
+      drive(sim, 1)
+    }
+    expect(sim.over).toBe(1)
+    expect(sim.shocks.length).toBe(0)
+    expect(sim.bullets.length).toBe(0)
+  })
 })

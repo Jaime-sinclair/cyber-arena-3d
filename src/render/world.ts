@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ARENA, OBSTACLES } from '../core/constants'
+import { ARENA, OBSTACLES, type GamePhase } from '../core/constants'
 import { assets } from './assets'
 
 function makeTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void, repeat = 1): THREE.CanvasTexture {
@@ -64,6 +64,7 @@ export class World {
   private targetFogDensity = 0.0021
   private targetSunIntensity = 2.25
   private dustRate = 0.01
+  private beaconRate = 2.6
   private t = 0
   private readonly disposables: Array<{ dispose(): void }> = []
   private heroAdded = false
@@ -667,18 +668,31 @@ export class World {
     })
   }
 
-  /** Smoothly transition lighting & atmospheric state across waves and boss encounters. */
-  setAtmosphere(wave: number, bossActive: boolean): void {
-    if (bossActive || wave >= 3) {
-      this.targetBg.setHex(0x1b1018)
-      this.targetFog.setHex(0x22131c)
-      this.targetSun.setHex(0xffa694)
+  /** Smoothly transition lighting & atmospheric state across waves, intermission, and boss phases. */
+  setAtmosphere(wave: number, bossActive: boolean, phase: GamePhase = 'COMBAT', bossPhase = 1): void {
+    if (phase === 'INTERMISSION' || phase === 'ACTIVATING') {
+      this.targetBg.setHex(0x0b1929)
+      this.targetFog.setHex(0x0f2136)
+      this.targetSun.setHex(0xa7f3d0)
+      this.targetBeacon.setHex(0x34d399)
+      this.targetFogDensity = 0.0017
+      this.targetSunIntensity = 2.05
+      this.dustRate = 0.006
+      this.beaconRate = 1.6
+      this.floodHeadMat.emissiveIntensity = 0.42
+      this.floodConeMat.opacity = 0.03
+    } else if (bossActive || wave >= 3) {
+      const p3 = bossPhase >= 3
+      this.targetBg.setHex(p3 ? 0x220d16 : 0x1b1018)
+      this.targetFog.setHex(p3 ? 0x2a101b : 0x22131c)
+      this.targetSun.setHex(p3 ? 0xff8a75 : 0xffa694)
       this.targetBeacon.setHex(0xef4444)
-      this.targetFogDensity = 0.0026
+      this.targetFogDensity = p3 ? 0.0029 : 0.0026
       this.targetSunIntensity = 2.0
-      this.dustRate = 0.025
-      this.floodHeadMat.emissiveIntensity = 0.95
-      this.floodConeMat.opacity = 0.068
+      this.dustRate = p3 ? 0.032 : 0.025
+      this.beaconRate = p3 ? 4.8 : 3.6
+      this.floodHeadMat.emissiveIntensity = p3 ? 1.1 : 0.95
+      this.floodConeMat.opacity = p3 ? 0.082 : 0.068
     } else if (wave === 2) {
       this.targetBg.setHex(0x131926)
       this.targetFog.setHex(0x181f2e)
@@ -687,6 +701,7 @@ export class World {
       this.targetFogDensity = 0.0023
       this.targetSunIntensity = 2.15
       this.dustRate = 0.016
+      this.beaconRate = 3.0
       this.floodHeadMat.emissiveIntensity = 0.75
       this.floodConeMat.opacity = 0.052
     } else {
@@ -697,6 +712,7 @@ export class World {
       this.targetFogDensity = 0.0021
       this.targetSunIntensity = 2.25
       this.dustRate = 0.01
+      this.beaconRate = 2.6
       this.floodHeadMat.emissiveIntensity = 0.55
       this.floodConeMat.opacity = 0.04
     }
@@ -713,7 +729,7 @@ export class World {
     this.keyLight.color.lerp(this.targetSun, k)
     this.keyLight.intensity += (this.targetSunIntensity - this.keyLight.intensity) * k
     this.padBeaconMat.emissive.lerp(this.targetBeacon, k)
-    this.padBeaconMat.emissiveIntensity = 0.55 + 0.35 * Math.sin(this.t * 2.6)
+    this.padBeaconMat.emissiveIntensity = 0.55 + 0.35 * Math.sin(this.t * this.beaconRate)
     this.dust.rotation.y += dt * this.dustRate
     this.sky.position.copy(cameraPos)
     // Low western sun: constant direction relative to the player (shadow follows).

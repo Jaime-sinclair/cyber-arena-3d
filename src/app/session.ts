@@ -549,7 +549,15 @@ export class Session {
         this.vfx.hitStop = e.milestone ? 0.055 : 0.035
         this.vfx.addKick(1)
         this.cfg.audio.sfx('boom')
-        if (e.milestone) {
+        if (e.kind === 'BOSS') {
+          this.cfg.audio.sfx('milestone')
+          this.vfx.milestonePulse()
+          this.vfx.ring(e.x, e.z, 0xef4444)
+          this.vfx.ring(e.x, e.z, 0xf59e0b)
+          this.vfx.ring(e.x, e.z, 0x38bdf8)
+          this.vfx.sparkBurst(e.x, 6, e.z, 0xf59e0b, 36, 1.8)
+          this.vfx.text('JUGGERNAUT ELIMINATED', e.x, 8.5, e.z)
+        } else if (e.milestone) {
           this.cfg.audio.sfx('milestone')
           this.vfx.milestonePulse()
           const kills = this.lastKillCount(e)
@@ -957,7 +965,8 @@ export class Session {
     // Focus + world + vfx.
     const focus = vm.players[0] ?? { x: 0, z: 0, y: 0 }
     const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
-    this.world.setAtmosphere(vm.wave, bossActive)
+    const bossPhase = vm.bossMax > 0 ? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3) : 1
+    this.world.setAtmosphere(vm.wave, bossActive, vm.phase, bossPhase)
     this.world.update(dt, focus.x, focus.z, this.renderer().camera.position)
     this.world.decayBoom(dt)
   }
