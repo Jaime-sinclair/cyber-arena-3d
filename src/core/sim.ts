@@ -13,15 +13,17 @@
 import { RNG } from './rng'
 import { blastImpulse, stepProps, wakeProp, PROP_MASS } from './physics'
 import {
-  ARENA, BULLET_LIFE, COMBAT_ANCHOR_Z, COMBAT_FACING, COMBO_SCORE_CAP, COMBO_SCORE_PER, COMBO_SPEED_MAX, COMBO_SPEED_PER,
-  COMBO_WINDOW, DASH_CD, DASH_INV, DASH_MULT, DASH_TIME, GRAVITY, INV_TIME, JUMP_VY,
-  KEYS, KINDS, LIVES_MAX, OBSTACLES, PICKUP_LIFE, PLAYER_ACCEL, PLAYER_AIR_ACCEL, PLAYER_KNOCK_DECAY,
+  ARENA, ARMOR_INITIAL, ARMOR_MAX, ARMOR_PICKUP_AMOUNT, BULLET_LIFE,
+  COMBAT_ANCHOR_Z, COMBAT_FACING, COMBO_SCORE_CAP, COMBO_SCORE_PER, COMBO_SPEED_MAX, COMBO_SPEED_PER,
+  COMBO_WINDOW, DASH_CD, DASH_INV, DASH_MULT, DASH_TIME, GRAVITY, HEALTH_PICKUP_AMOUNT, HIT_DAMAGE, HP_MAX,
+  INTERMISSION_DURATION, INV_TIME, JUMP_VY,
+  KEYS, KINDS, OBSTACLES, PICKUP_LIFE, PLAYER_ACCEL, PLAYER_AIR_ACCEL, PLAYER_KNOCK_DECAY,
   PLAYER_PUSH_FORCE, PLAYER_RADIUS, PLAYER_SPEED, LAND_BOUNCE,
   THREAT_BASE, THREAT_GAIN, THREAT_KILLS, THREAT_MAX, WAVE2_KILLS, WAVE3_KILLS,
   BARREL_R, BLAST_KILL_RADIUS, BLAST_LAUNCH, BLAST_POWER, BLAST_RADIUS,
   CHAIN_DELAY_MIN, CHAIN_DELAY_RAND, CRATE_R, KILL_FUSE_RADIUS,
   MORTAR_CD, MORTAR_KILL_RADIUS, MORTAR_LAUNCH, MORTAR_POWER, MORTAR_RADIUS, MORTAR_VY,
-  type EnemyKind, type Obstacle,
+  type EnemyKind, type GamePhase, type Obstacle, type PickupKind,
 } from './constants'
 import type {
   Bubble, Bullet, Enemy, InputState, KeyResult, Pickup, PlayerState, PhysProp, Shock, SimEvent, Snapshot, Mortar,
@@ -158,7 +160,8 @@ function makePlayer(id: number, name: string, total = 1): PlayerState {
     id, name, alive: true,
     x, z: COMBAT_ANCHOR_Z, y: 0, vy: 0, vx: 0, vz: 0, kx: 0, kz: 0,
     ang: COMBAT_FACING, facing: COMBAT_FACING,
-    lives: LIVES_MAX, inv: 0, score: 0, kills: 0,
+    hp: HP_MAX, maxHp: HP_MAX, armor: ARMOR_INITIAL, maxArmor: ARMOR_MAX,
+    inv: 0, score: 0, kills: 0,
     combo: 0, comboT: 0, bestCombo: 0, correct: 0, wrong: 0,
     dashT: 0, dashCd: 0, dashDirX: 0, dashDirZ: -1, moving: false,
     lockId: -1, slowed: false,
@@ -204,6 +207,11 @@ export class Sim {
   time = 0
   runClock = 0
   wave = 1
+  phase: GamePhase = 'COMBAT'
+  intermissionT = 0
+  intermissionMax = INTERMISSION_DURATION
+  nextWave = 2
+  pendingWave: number | null = null
   kills = 0
   over: 0 | 1 | 2 = 0
   boss: Enemy | null = null
@@ -491,14 +499,77 @@ export class Sim {
       }
     }
     if (e.kind !== 'BOSS' && this.rng.chance(0.15)) {
-      this.pickups.push({ x: e.x, z: e.z, life: PICKUP_LIFE })
+      const kind: PickupKind = this.rng.chance(0.5) ? 'HEALTH' : 'ARMOR'
+      this.pickups.push({ x: e.x, z: e.z, life: PICKUP_LIFE, kind })
     }
     if (e.kind === 'BOSS') {
       this.boss = null
       this.finish(true)
     }
     const w = this.kills < WAVE2_KILLS ? 1 : this.kills < WAVE3_KILLS ? 2 : 3
-    if (w !== this.wave) this.startWave(w)
+    if (w > this.wave && this.pendingWave === null) {
+      this.pendingWave = w
+      if (this.enemies.length === 0) this.enterIntermission(w)
+    }
+  }
+
+  /** Transition from cleared wave into exploration/recovery intermission before next wave. */
+  private enterIntermission(nextWave: number): void {
+    if (this.phase === 'INTERMISSION' || this.over !== 0) return
+    this.phase = 'INTERMISSION'
+    this.nextWave = nextWave
+    this.pendingWave = null
+    this.intermissionT = INTERMISSION_DURATION
+    this.intermissionMax = INTERMISSION_DURATION
+    this.bullets.length = 0
+    this.mortars.length = 0
+    this.shocks.length = 0
+    for (const p of this.players) {
+      p.lockId = -1
+      p.inv = 0
+    }
+    this.spawnIntermissionPickups()
+    this.events.push({ t: 'phase', phase: 'INTERMISSION', nextWave, duration: INTERMISSION_DURATION })
+  }
+
+  private spawnIntermissionPickups(): void {
+    const slots: Array<[number, number, PickupKind]> = [
+      [-18, 22, 'HEALTH'],
+      [18, 22, 'ARMOR'],
+      [-24, -10, 'ARMOR'],
+      [24, -10, 'HEALTH'],
+    ]
+    for (const [sx, sz, kind] of slots) {
+      let x = sx
+      let z = sz
+      if (circleHitsObstacle(x, z, 2.5, OBSTACLES)) {
+        x = sx * 0.5
+        z = sz * 0.5
+      }
+      this.pickups.push({ x, z, life: INTERMISSION_DURATION + 10, kind })
+    }
+  }
+
+  /** Restore combat formation, lock movement, and begin the queued wave. */
+  activateNextWave(): void {
+    if (this.phase === 'COMBAT' || this.over !== 0) return
+    this.phase = 'COMBAT'
+    this.intermissionT = 0
+    this.pickups.length = 0
+    const total = this.players.length
+    for (const p of this.players) {
+      p.x = total > 1 ? (p.id === 0 ? -4.5 : 4.5) : 0
+      p.z = COMBAT_ANCHOR_Z
+      p.vx = 0
+      p.vz = 0
+      p.kx = 0
+      p.kz = 0
+      p.ang = COMBAT_FACING
+      p.facing = COMBAT_FACING
+      p.lockId = -1
+    }
+    this.events.push({ t: 'phase', phase: 'COMBAT', nextWave: this.nextWave, duration: 0 })
+    this.startWave(this.nextWave)
   }
 
   /* ------------------------------------------------ combat physics: blasts, chains, mortars ------------------------------------------------ */
@@ -673,8 +744,8 @@ export class Sim {
   }
 
   private spawnToCap(): void {
-    // Wave 3 is the boss fight: adds come only from the boss's phase-3 pattern.
-    if (this.wave >= 3) return
+    // Only spawn enemies during active combat before the wave quota clears.
+    if (this.phase !== 'COMBAT' || this.pendingWave !== null || this.wave >= 3) return
     const cap = enemyCap(this.wave, this.kills)
     const alive = this.aliveCenter()
     while (this.enemies.length < cap) {
@@ -774,15 +845,16 @@ export class Sim {
     this.time += dt
     this.runClock += dt
 
-    // 1. Players: typed keys first (snappy), then movement.
+    // 1. Players: during COMBAT movement is locked (touch-typing); during INTERMISSION arrow keys unlock exploration.
+    const intermission = this.phase === 'INTERMISSION'
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i]
       const rawInput = inputs[i] ?? emptyInput()
-      // Touch-typing anchor: directional movement cannot compete with ten-finger combat.
-      // Jump and sprint remain, but arrow/WASD steering is intentionally disabled.
-      const inp = { ...rawInput, mx: 0, mz: 0 }
+      const inp = intermission
+        ? { ...rawInput, key: null }
+        : { ...rawInput, mx: 0, mz: 0 }
       if (!p.alive) continue
-      if (inp.key) this.typeKey(p.id, inp.key)
+      if (!intermission && inp.key) this.typeKey(p.id, inp.key)
       p.inv = Math.max(0, p.inv - dt)
       if (p.comboT > 0) {
         p.comboT -= dt
@@ -1133,10 +1205,13 @@ export class Sim {
       pk.life -= dt
       let taken = false
       for (const p of this.players) {
-        if (!p.alive || p.lives >= LIVES_MAX) continue
+        if (!p.alive) continue
+        if (pk.kind === 'HEALTH' && p.hp >= p.maxHp) continue
+        if (pk.kind === 'ARMOR' && p.armor >= p.maxArmor) continue
         if (Math.hypot(pk.x - p.x, pk.z - p.z) < PLAYER_RADIUS + 1.8 && p.y < 3.5) {
-          p.lives++
-          this.events.push({ t: 'pickup', p: p.id, x: pk.x, z: pk.z })
+          if (pk.kind === 'HEALTH') p.hp = Math.min(p.maxHp, p.hp + HEALTH_PICKUP_AMOUNT)
+          else p.armor = Math.min(p.maxArmor, p.armor + ARMOR_PICKUP_AMOUNT)
+          this.events.push({ t: 'pickup', p: p.id, x: pk.x, z: pk.z, kind: pk.kind })
           taken = true
           break
         }
@@ -1144,20 +1219,32 @@ export class Sim {
       if (taken || pk.life <= 0) this.pickups.splice(i, 1)
     }
 
-    // 6. Spawning.
-    this.spawnToCap()
+    // 6. Phase / Spawning.
+    if (this.phase === 'INTERMISSION') {
+      this.intermissionT = Math.max(0, this.intermissionT - dt)
+      if (this.intermissionT <= 0) this.activateNextWave()
+    } else {
+      if (this.pendingWave !== null && this.enemies.length === 0) {
+        this.enterIntermission(this.pendingWave)
+      } else {
+        this.spawnToCap()
+      }
+    }
 
     // 7. Lose condition.
     if (this.players.every(p => !p.alive)) this.finish(false)
   }
 
-  private hurtPlayer(p: PlayerState): void {
-    p.lives--
+  private hurtPlayer(p: PlayerState, dmg = HIT_DAMAGE): void {
+    const absorbed = Math.min(p.armor, dmg)
+    p.armor -= absorbed
+    const rem = dmg - absorbed
+    p.hp = Math.max(0, p.hp - rem)
     p.inv = INV_TIME
     p.combo = 0
     p.comboT = 0
     this.events.push({ t: 'hurt', p: p.id, x: p.x, z: p.z })
-    if (p.lives <= 0) {
+    if (p.hp <= 0) {
       p.alive = false
       this.events.push({ t: 'death', p: p.id, x: p.x, z: p.z })
     }
@@ -1168,10 +1255,11 @@ export class Sim {
   snapshot(): Snapshot {
     const ps = this.players.map(p => [
       Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100, Math.round(p.y * 100) / 100,
-      Math.round(p.ang * 1000) / 1000, p.lives, Math.round(p.inv * 100) / 100,
+      Math.round(p.ang * 1000) / 1000, p.hp, Math.round(p.inv * 100) / 100,
       p.score, p.combo, p.alive ? 1 : 0,
       p.correct, p.wrong, p.bestCombo, p.kills,
     ] as Snapshot['ps'][number])
+    const vit = this.players.map(p => [p.hp, p.maxHp, p.armor, p.maxArmor] as [number, number, number, number])
     const kindIdx = (k: EnemyKind) => {
       const idx = ENEMY_KIND_ORDER.indexOf(k)
       return idx >= 0 ? idx : 1
@@ -1189,13 +1277,16 @@ export class Sim {
     return {
       v: 1, t: this.time, tm: Math.round(this.runClock * 100) / 100,
       w: this.wave, k: this.kills, ov: this.over,
-      ps, es, pr,
+      ps, es, pr, vit,
+      ph: this.phase,
+      pt: Math.round(this.intermissionT * 10) / 10,
+      nw: this.nextWave,
       bs: this.bullets.map(b => [
         Math.round(b.x * 100) / 100, Math.round(b.z * 100) / 100,
         Math.round(b.dx * 1000) / 1000, Math.round(b.dz * 1000) / 1000,
       ] as Snapshot['bs'][number]),
       ss: this.shocks.map(s => [Math.round(s.x * 10) / 10, Math.round(s.z * 10) / 10, Math.round(s.r * 10) / 10] as Snapshot['ss'][number]),
-      pk: this.pickups.map(p => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10] as Snapshot['pk'][number]),
+      pk: this.pickups.map(p => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10, p.kind === 'ARMOR' ? 1 : 0] as Snapshot['pk'][number]),
       bub: this.bubbles.map(b => [Math.round(b.x), Math.round(b.z), Math.round(b.r)] as Snapshot['bub'][number]),
       bh: this.boss ? this.boss.hp : 0,
       bmx: this.boss ? this.boss.maxhp : 0,
@@ -1209,8 +1300,8 @@ export class Sim {
       h ^= Math.imul(n | 0, 16777619)
       h = Math.imul(h ^ (h >>> 13), 0x5bd1e995)
     }
-    mix(this.kills); mix(this.wave); mix(this.enemies.length)
-    for (const p of this.players) { mix(p.x * 64); mix(p.z * 64); mix(p.score); mix(p.lives) }
+    mix(this.kills); mix(this.wave); mix(this.enemies.length); mix(this.phase === 'INTERMISSION' ? 1 : 0)
+    for (const p of this.players) { mix(p.x * 64); mix(p.z * 64); mix(p.score); mix(p.hp); mix(p.armor) }
     for (const e of this.enemies) { mix(e.id); mix(e.x * 64); mix(e.z * 64); mix(e.ti) }
     for (const b of this.bullets) { mix(b.x * 64); mix(b.z * 64) }
     for (const q of this.props) { if (q.alive) { mix(q.id); mix(q.x * 64); mix(q.z * 64); mix(q.rot * 64) } }

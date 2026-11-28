@@ -2,7 +2,7 @@
  * DOM HUD. Elements are built once and updated through dirty-checked
  * setters, so a 60fps update loop costs almost nothing.
  */
-import { LIVES_MAX } from '../core/constants'
+import { ARMOR_MAX, HP_MAX } from '../core/constants'
 import { formatClock, formatScore, rank } from '../core/stats'
 import type { ViewModel } from '../core/types'
 
@@ -20,7 +20,10 @@ export interface HudCallbacks {
 
 export class Hud {
   readonly root: HTMLElement
-  private readonly pips: HTMLElement[] = []
+  private readonly hpFill: HTMLElement
+  private readonly hpVal: HTMLElement
+  private readonly armorFill: HTMLElement
+  private readonly armorVal: HTMLElement
   private readonly timeEl: HTMLElement
   private readonly waveEl: HTMLElement
   private readonly scoreEl: HTMLElement
@@ -57,17 +60,26 @@ export class Hud {
     this.root.id = 'hud'
     this.root.style.display = 'none'
 
-    // Top-left: armor plates
+    // Top-left: Health & Armor Shield bars + Sprint
     const tl = el('div', 'u p hud-tl')
-    tl.append(el('span', 'hud-label', 'ARMOR'))
-    const pips = el('div', 'pips')
-    for (let i = 0; i < LIVES_MAX; i++) {
-      const p = el('i')
-      this.pips.push(p)
-      pips.append(p)
-    }
-    tl.append(pips)
-    // Top-left second row: sprint
+    const hpRow = el('div', 'vital-row')
+    hpRow.append(el('span', 'hud-label', 'HP'))
+    this.hpVal = el('span', 'vital-val', `${HP_MAX}/${HP_MAX}`)
+    hpRow.append(this.hpVal)
+    this.hpFill = el('i')
+    const hpBar = el('div', 'vital-bar hp')
+    hpBar.append(this.hpFill)
+    tl.append(hpRow, hpBar)
+
+    const armRow = el('div', 'vital-row')
+    armRow.append(el('span', 'hud-label', 'ARMOR'))
+    this.armorVal = el('span', 'vital-val', `5/${ARMOR_MAX}`)
+    armRow.append(this.armorVal)
+    this.armorFill = el('i')
+    const armBar = el('div', 'vital-bar armor')
+    armBar.append(this.armorFill)
+    tl.append(armRow, armBar)
+
     const dash = el('div', 'dash-row')
     dash.append(el('span', 'hud-label', 'SPRINT'))
     this.dashFill = el('i')
@@ -215,7 +227,14 @@ export class Hud {
   update(vm: ViewModel, threat: number, wpmVal: number, accVal: number): void {
     const p = vm.players[0]
     if (p) {
-      this.pips.forEach((pip, i) => pip.classList.toggle('on', i < p.lives))
+      const hpPct = Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100))
+      const armPct = Math.max(0, Math.min(100, (p.armor / p.maxArmor) * 100))
+      this.set(this.hpVal, 'hpv', `${p.hp}/${p.maxHp}`)
+      this.hpFill.style.width = `${hpPct}%`
+      this.hpFill.classList.toggle('low', p.hp <= 6)
+      this.hpFill.classList.toggle('mid', p.hp > 6 && p.hp <= 12)
+      this.set(this.armorVal, 'armv', `${p.armor}/${p.maxArmor}`)
+      this.armorFill.style.width = `${armPct}%`
       this.set(this.scoreEl, 'score', formatScore(p.score))
       const combo = p.combo
       this.set(this.comboEl, 'combo', `${combo}x`)
@@ -234,6 +253,8 @@ export class Hud {
     if (boss) this.bossFill.style.width = `${Math.max(0, vm.bossHp / vm.bossMax) * 100}%`
 
     // Target key: locked enemy, else threat-prioritized candidate, else first.
+    const intermission = vm.phase === 'INTERMISSION'
+    this.tkPlate.style.display = intermission ? 'none' : 'block'
     const lock = vm.enemies.find(e => e.id === vm.lockId)
     const cand = vm.candidateId !== undefined && vm.candidateId >= 0 ? vm.enemies.find(e => e.id === vm.candidateId) : undefined
     const target = lock ?? cand ?? vm.enemies[0]
@@ -255,18 +276,20 @@ export class Hud {
       ? 'RANGE CLEAR'
       : vm.over === 2
         ? 'OPERATOR DOWN'
-        : (p?.combo ?? 0) >= 7
-          ? `ADRENALINE RUSH ${p!.combo}x`
-          : vm.wave === 2
-            ? 'GUNNERS: MULTI-LETTER WORDS'
-            : vm.wave === 3
-              ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
-              : 'RANGE HOT'
+        : intermission
+          ? `EXPLORE ARENA · COLLECT HEALTH & ARMOR (${Math.ceil(vm.intermissionT ?? 0)}S)`
+          : (p?.combo ?? 0) >= 7
+            ? `ADRENALINE RUSH ${p!.combo}x`
+            : vm.wave === 2
+              ? 'GUNNERS: MULTI-LETTER WORDS'
+              : vm.wave === 3
+                ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
+                : 'RANGE HOT'
     this.set(this.statusEl, 'status', status)
 
     if (this.partnerVisible && vm.players[1]) {
       this.set(this.partnerScore, 'pscore', formatScore(vm.players[1].score))
-      this.set(this.partnerLives, 'plives', `${vm.players[1].lives} ARMOR`)
+      this.set(this.partnerLives, 'plives', `${vm.players[1].hp} HP · ${vm.players[1].armor} SHD`)
     }
   }
 

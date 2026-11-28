@@ -184,7 +184,11 @@ export class Session {
     const k = e.key.toLowerCase()
     if (k in { arrowup: 1, arrowdown: 1, arrowleft: 1, arrowright: 1 }) {
       e.preventDefault()
-      if (!this.paused) this.screens.toast('HOME ROW ANCHORED — MOVEMENT IS AUTOMATIC', 'info')
+      if (!this.paused && this.lastVM?.phase === 'INTERMISSION') {
+        this.held.add(k)
+      } else if (!this.paused) {
+        this.screens.toast('HOME ROW ANCHORED — MOVEMENT IS AUTOMATIC', 'info')
+      }
       return
     }
     if (k === ' ') {
@@ -213,7 +217,7 @@ export class Session {
     }
     const ch = e.key.length === 1 ? e.key.toUpperCase() : ''
     if (!ch || !KEYS.includes(ch)) return
-    if (this.paused) return
+    if (this.paused || this.lastVM?.phase === 'INTERMISSION') return
     this.pendingKey = ch
     this.predictFireFeedback(ch)
   }
@@ -427,7 +431,8 @@ export class Session {
     const players = sim.players.map(p => ({
       id: p.id,
       x: p.x, z: p.z, y: p.y, ang: p.ang,
-      lives: p.lives, inv: p.inv, score: p.score, combo: p.combo,
+      hp: p.hp, maxHp: p.maxHp, armor: p.armor, maxArmor: p.maxArmor,
+      inv: p.inv, score: p.score, combo: p.combo,
       alive: p.alive, moving: p.moving, dashing: p.dashT > 0, dashCd: p.dashCd,
       slowed: p.slowed, hurtFlash: 0,
     }))
@@ -448,11 +453,15 @@ export class Session {
       wave: sim.wave,
       kills: sim.kills,
       over: sim.over,
+      phase: sim.phase,
+      intermissionT: sim.intermissionT,
+      intermissionMax: sim.intermissionMax,
+      nextWave: sim.nextWave,
       players,
       enemies,
       bullets: sim.bullets.map(b => ({ x: b.x, z: b.z, dx: b.dx, dz: b.dz })),
       shocks: sim.shocks.map(s => ({ x: s.x, z: s.z, r: s.r })),
-      pickups: sim.pickups.map(p => ({ x: p.x, z: p.z })),
+      pickups: sim.pickups.map(p => ({ x: p.x, z: p.z, kind: p.kind })),
       bubbles: sim.bubbles,
       props,
       bossHp: sim.boss ? sim.boss.hp : 0,
@@ -582,7 +591,20 @@ export class Session {
       }
       case 'pickup': {
         this.cfg.audio.sfx('pickup')
-        this.vfx.text('+1 ARMOR', e.x, 5, e.z)
+        const isArmor = e.kind === 'ARMOR'
+        this.vfx.text(isArmor ? '+5 ARMOR' : '+6 HP', e.x, 5, e.z)
+        this.vfx.sparkBurst(e.x, 2, e.z, isArmor ? 0x38bdf8 : 0x34d399, 18, 0.9)
+        break
+      }
+      case 'phase': {
+        if (e.phase === 'INTERMISSION') {
+          this.lockFeedbackId = -1
+          this.manualCandidateId = -1
+          this.cfg.audio.sfx('wave')
+          this.screens.toast('WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
+        } else {
+          this.held.clear()
+        }
         break
       }
       case 'windup': {
@@ -892,21 +914,31 @@ export class Session {
 
   private syncPickups(vm: ViewModel, dt: number): void {
     while (this.pickupPool.length < vm.pickups.length) {
-      // Med kit: white crate with a red cross — reads instantly at range.
-      const g = new THREE.Group()
-      const boxMat = new THREE.MeshStandardMaterial({ color: 0xe9e4d2, roughness: 0.6 })
-      const crossMat = new THREE.MeshBasicMaterial({ color: 0xc0392b })
-      const a = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.6, 2.2), boxMat)
-      const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 2.25), crossMat)
-      c1.position.y = 0.5
-      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 2.25), crossMat)
-      c2.position.y = 0.35
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 2.35), boxMat)
-      lid.position.y = 0.85
-      g.add(a, c1, c2, lid)
-      g.scale.setScalar(1.05)
-      this.renderer().scene.add(g)
-      this.pickupPool.push(g)
+      const root = new THREE.Group()
+
+      // Variant 0: Futuristic Med Kit (emerald aura + medical cross).
+      const healthGroup = new THREE.Group()
+      const boxMat = new THREE.MeshStandardMaterial({ color: 0x0f2520, roughness: 0.35, metalness: 0.5, emissive: 0x10b981, emissiveIntensity: 0.45 })
+      const crossMat = new THREE.MeshBasicMaterial({ color: 0x34d399 })
+      const a = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.5, 2.1), boxMat)
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 2.2), crossMat)
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 2.2), crossMat)
+      const hRing = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.08, 8, 24), crossMat)
+      hRing.rotation.x = Math.PI / 2
+      healthGroup.add(a, c1, c2, hRing)
+
+      // Variant 1: Futuristic Armor Core (cyan hexagonal shield module + orbiting ring).
+      const armorGroup = new THREE.Group()
+      const coreMat = new THREE.MeshStandardMaterial({ color: 0x0c1e33, roughness: 0.25, metalness: 0.75, emissive: 0x38bdf8, emissiveIntensity: 0.75 })
+      const cyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      const hex = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.7, 6), coreMat)
+      const aRing = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.09, 8, 24), cyanMat)
+      aRing.rotation.x = Math.PI / 2
+      armorGroup.add(hex, aRing)
+
+      root.add(healthGroup, armorGroup)
+      this.renderer().scene.add(root)
+      this.pickupPool.push(root)
     }
     const t = performance.now() / 1000
     this.pickupPool.forEach((g, i) => {
@@ -916,6 +948,9 @@ export class Session {
         return
       }
       g.visible = true
+      const isArmor = p.kind === 'ARMOR'
+      if (g.children[0]) g.children[0].visible = !isArmor
+      if (g.children[1]) g.children[1].visible = isArmor
       g.position.set(p.x, 1.9 + Math.sin(t * 3 + i) * 0.35, p.z)
       g.rotation.y += dt * 3
     })

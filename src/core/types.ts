@@ -1,8 +1,8 @@
 /** Shared types for the simulation, the view layer and the network protocol. */
-import type { EnemyKind } from './constants'
+import type { EnemyKind, GamePhase, PickupKind } from './constants'
 import type { CurriculumSnapshot } from './typing'
 
-export type { EnemyKind, CurriculumSnapshot }
+export type { EnemyKind, GamePhase, PickupKind, CurriculumSnapshot }
 
 export interface InputState {
   /** Movement axes, each -1 | 0 | 1 (screen-space: x right, z down). */
@@ -34,7 +34,10 @@ export interface PlayerState {
   kz: number
   ang: number
   facing: number
-  lives: number
+  hp: number
+  maxHp: number
+  armor: number
+  maxArmor: number
   inv: number
   score: number
   kills: number
@@ -93,7 +96,7 @@ export interface Enemy {
 
 export interface Bullet { x: number; z: number; dx: number; dz: number; speed: number; life: number }
 export interface Shock { x: number; z: number; r: number }
-export interface Pickup { x: number; z: number; life: number }
+export interface Pickup { x: number; z: number; life: number; kind: PickupKind }
 export interface Bubble { x: number; z: number; r: number }
 
 /* ---------- Combat physics: dynamic props & ballistic shells ---------- */
@@ -143,7 +146,8 @@ export type SimEvent =
   | { t: 'boss'; hp: number; max: number }
   | { t: 'bossphase'; phase: number }
   | { t: 'seq'; id: number; seq: string; kind: EnemyKind }
-  | { t: 'pickup'; p: number; x: number; z: number }
+  | { t: 'pickup'; p: number; x: number; z: number; kind?: PickupKind }
+  | { t: 'phase'; phase: GamePhase; nextWave: number; duration: number }
   | { t: 'shot'; id?: number; x: number; z: number; kind: EnemyKind }
   | { t: 'windup'; id: number; x: number; z: number; kind: EnemyKind }
   | { t: 'shock'; x: number; z: number }
@@ -161,7 +165,10 @@ export interface ViewPlayer {
   z: number
   y: number
   ang: number
-  lives: number
+  hp: number
+  maxHp: number
+  armor: number
+  maxArmor: number
   inv: number
   score: number
   combo: number
@@ -203,13 +210,17 @@ export interface ViewProp {
 
 export interface ViewBullet { x: number; z: number; dx: number; dz: number }
 export interface ViewShock { x: number; z: number; r: number }
-export interface ViewPickup { x: number; z: number }
+export interface ViewPickup { x: number; z: number; kind: PickupKind }
 
 export interface ViewModel {
   time: number
   wave: number
   kills: number
   over: 0 | 1 | 2 // 0 running, 1 won, 2 lost
+  phase?: GamePhase
+  intermissionT?: number
+  intermissionMax?: number
+  nextWave?: number
   players: ViewPlayer[]
   enemies: ViewEnemy[]
   bullets: ViewBullet[]
@@ -253,10 +264,16 @@ export interface Snapshot {
   es: SnapEnemy[]
   bs: [number, number, number, number][]
   ss: [number, number, number][]
-  pk: [number, number][]
+  pk: [number, number, number?][]
   bub: [number, number, number][]
   /** Dynamic combat-physics props (optional for protocol compatibility). */
   pr?: SnapProp[]
+  /** Player HP & Armor vitals: [hp, maxHp, armor, maxArmor] (optional for protocol compat). */
+  vit?: [number, number, number, number][]
+  /** Wave phase state (optional for protocol compatibility). */
+  ph?: GamePhase
+  pt?: number
+  nw?: number
   bh: number
   bmx: number
 }

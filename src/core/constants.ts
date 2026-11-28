@@ -22,8 +22,20 @@ export const DASH_MULT = 3
 export const DASH_CD = 1.8
 export const DASH_INV = 0.3
 
-export const LIVES_MAX = 3
+export const HP_MAX = 20
+export const ARMOR_INITIAL = 5
+export const ARMOR_MAX = 10
+export const HIT_DAMAGE = 5
 export const INV_TIME = 1
+
+export type PickupKind = 'HEALTH' | 'ARMOR'
+export type GamePhase = 'COMBAT' | 'INTERMISSION' | 'ACTIVATING'
+export const HEALTH_PICKUP_AMOUNT = 6
+export const ARMOR_PICKUP_AMOUNT = 5
+export const INTERMISSION_DURATION = 25
+export const CHECKPOINT_X = 0
+export const CHECKPOINT_Z = -34
+export const CHECKPOINT_RADIUS = 5.5
 export const COMBO_WINDOW = 2.2
 export const COMBO_SPEED_PER = 0.03
 export const COMBO_SPEED_MAX = 0.36

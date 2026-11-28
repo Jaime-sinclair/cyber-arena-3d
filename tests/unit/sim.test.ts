@@ -236,7 +236,8 @@ describe('ai & steering', () => {
     sim.events.length = 0
     // Keep player alive & invulnerable-checked by stepping 6 seconds so an elite winds up and shoots.
     for (let i = 0; i < 360; i++) {
-      sim.players[0]!.lives = 3
+      sim.players[0]!.hp = 20
+      sim.players[0]!.armor = 5
       sim.step(1 / 60, [emptyInput()])
     }
     const windups = sim.events.filter(e => e.t === 'windup')
@@ -294,5 +295,76 @@ describe('ai & steering', () => {
     for (const e of sim.enemies) {
       expect(e.z).toBeLessThan(COMBAT_ANCHOR_Z)
     }
+  })
+
+  it('absorbs damage with Armor before Health (HP = 20) and unlocks exploration during intermission', () => {
+    const sim = new Sim({ seed: 'hp-armor-phase', playerCount: 1 })
+    const p = sim.players[0]!
+    expect(p.hp).toBe(20)
+    expect(p.maxHp).toBe(20)
+    expect(p.armor).toBe(5)
+    expect(sim.phase).toBe('COMBAT')
+
+    // Arrow key movement is locked during active combat.
+    const startZ = p.z
+    sim.step(1 / 60, [{ mx: 0, mz: -1, jump: false, dash: false, key: null }])
+    expect(p.z).toBe(startZ)
+
+    // Clear 50 kills minus 1 remaining enemy, then kill the last enemy to enter INTERMISSION.
+    drive(sim, 3)
+    sim.kills = 49
+    for (let i = sim.enemies.length - 1; i > 0; i--) {
+      sim.enemies.splice(i, 1)
+    }
+    const last = sim.enemies[0]!
+    sim.pendingWave = 2
+    while (sim.enemies.includes(last)) sim.debugTypeAt(0, last.seq[last.ti]!, last.id)
+    drive(sim, 1)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.pickups.some(pk => pk.kind === 'HEALTH')).toBe(true)
+    expect(sim.pickups.some(pk => pk.kind === 'ARMOR')).toBe(true)
+
+    // Arrow keys move the player during INTERMISSION.
+    const zBefore = p.z
+    for (let i = 0; i < 20; i++) {
+      sim.step(1 / 60, [{ mx: 0, mz: -1, jump: false, dash: false, key: null }])
+    }
+    expect(p.z).toBeLessThan(zBefore - 2)
+
+    // Pickups restore Armor and Health cleanly.
+    p.armor = 0
+    p.hp = 12
+    const hpDrop = sim.pickups.find(pk => pk.kind === 'HEALTH')!
+    const armDrop = sim.pickups.find(pk => pk.kind === 'ARMOR')!
+    p.x = hpDrop.x
+    p.z = hpDrop.z
+    drive(sim, 1)
+    expect(p.hp).toBe(18)
+    p.x = armDrop.x
+    p.z = armDrop.z
+    drive(sim, 1)
+    expect(p.armor).toBe(5)
+  })
+
+  it('absorbs incoming damage with Armor before Health', () => {
+    const sim = new Sim({ seed: 'armor-absorb', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 2)
+    // Park an enemy directly in contact with player: hit 1 drains Armor (5 -> 0), HP remains 20.
+    const e1 = sim.enemies[0]!
+    e1.x = p.x
+    e1.z = p.z
+    e1.y = 0
+    drive(sim, 1)
+    expect(p.armor).toBe(0)
+    expect(p.hp).toBe(20)
+    // Wait out invulnerability, hit 2 reduces HP (20 -> 15).
+    p.inv = 0
+    const e2 = sim.enemies[0]!
+    e2.x = p.x
+    e2.z = p.z
+    e2.y = 0
+    drive(sim, 1)
+    expect(p.hp).toBe(15)
   })
 })

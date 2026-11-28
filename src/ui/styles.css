@@ -77,9 +77,15 @@ html, body {
 
 /* armor plates */
 .pips { display: flex; gap: 5px; margin-top: 6px }
-.pips i { width: 44px; height: 10px; background: var(--bg-inset); border: 1px solid var(--line-soft) }
-.pips i.on { background: var(--ink); border-color: var(--ink) }
-.pips i.on:last-child { background: var(--accent); border-color: var(--accent) }
+.vital-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 4px }
+.vital-row:first-child { margin-top: 0 }
+.vital-val { font-family: var(--font-data); font-size: 11px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums }
+.vital-bar { width: 146px; height: 8px; background: var(--bg-inset); border: 1px solid var(--line-soft); overflow: hidden; margin-top: 3px }
+.vital-bar i { display: block; height: 100%; width: 100%; transition: width .18s var(--ease) }
+.vital-bar.hp i { background: var(--ok) }
+.vital-bar.hp i.mid { background: var(--hazard) }
+.vital-bar.hp i.low { background: var(--danger-bright) }
+.vital-bar.armor i { background: var(--accent) }
 
 .dash-row { display: flex; align-items: center; gap: 8px; margin-top: 8px }
 .dash-bar { width: 96px; height: 6px; background: var(--bg-inset); border: 1px solid var(--line-soft); overflow: hidden }
@@ -100,7 +106,7 @@ html, body {
 .boss-bar .bar i { display: block; height: 100%; width: 100%; background: var(--danger); transition: width .25s var(--ease) }
 
 /* streak */
-.combo-wrap { top: 128px; left: 14px; font-weight: 700; color: var(--hazard) }
+.combo-wrap { top: 140px; left: 14px; font-weight: 700; color: var(--hazard) }
 .combo-wrap .combo-label { font-family: var(--font-stencil); font-size: 11px; letter-spacing: .3em; display: block; color: var(--ink-muted) }
 .combo-wrap .combo-val { font-family: var(--font-stencil); font-weight: 900; font-size: 52px; line-height: 1; color: var(--hazard); display: block }
 .combo-wrap.hot .combo-val { color: var(--accent) }
