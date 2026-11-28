@@ -80,6 +80,8 @@ export class LabelSystem {
   private readonly edgeActive = new Map<number, EdgeNode>()
   private readonly edgePool: EdgeNode[] = []
   private readonly queue: ProjectedItem[] = []
+  private readonly offscreenIds = new Set<number>()
+  private readonly staleEdges: number[] = []
 
   constructor(parent: HTMLElement) {
     const existing = parent.querySelector('#labels') as HTMLElement | null
@@ -181,7 +183,11 @@ export class LabelSystem {
   commit(camera: THREE.PerspectiveCamera, vw: number, vh: number, hasBoss: boolean): void {
     if (vw <= 0 || vh <= 0) return
     if (!this.queue.length) {
-      for (const id of [...this.edgeActive.keys()]) this.hideEdge(id)
+      if (this.edgeActive.size > 0) {
+        this.staleEdges.length = 0
+        for (const id of this.edgeActive.keys()) this.staleEdges.push(id)
+        for (const id of this.staleEdges) this.hideEdge(id)
+      }
       return
     }
 
@@ -197,7 +203,8 @@ export class LabelSystem {
     const safeLeft = compactScreen ? 12 : 158
     const safeRight = compactScreen ? 12 : 212
 
-    const offscreenIds = new Set<number>()
+    const offscreenIds = this.offscreenIds
+    offscreenIds.clear()
 
     // 1. Project 3D world anchors into screen pixels and track off-screen threats.
     for (const q of this.queue) {
@@ -255,8 +262,12 @@ export class LabelSystem {
         }
       }
     }
-    for (const id of [...this.edgeActive.keys()]) {
-      if (!offscreenIds.has(id)) this.hideEdge(id)
+    if (this.edgeActive.size > 0) {
+      this.staleEdges.length = 0
+      for (const id of this.edgeActive.keys()) {
+        if (!offscreenIds.has(id)) this.staleEdges.push(id)
+      }
+      for (const id of this.staleEdges) this.hideEdge(id)
     }
 
     // 2. Sort by targeting priority: locked > candidate > BOSS > mid-progress > closest distance.

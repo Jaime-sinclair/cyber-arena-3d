@@ -40,6 +40,8 @@ interface CameraPreset {
 
 export const CAMERA_MODE_ORDER: readonly CameraMode[] = ['standard', 'wide', 'focus', 'overview']
 
+const _projTmp = new THREE.Vector3()
+
 export const CAMERA_MODES: Record<CameraMode, CameraPreset> = {
   standard: { label: 'STANDARD', y: 19.5, z: 30, fov: 54, lookY: 3.6, lookAhead: 24, leadMax: 4.5 },
   wide: { label: 'WIDE TACTICAL', y: 25, z: 34, fov: 62, lookY: 3.2, lookAhead: 27, leadMax: 6.0 },
@@ -202,12 +204,12 @@ export class VFX {
   }
 
   text(str: string, x: number, y: number, z: number): void {
-    const v = new THREE.Vector3(x, y, z).project(this.camera)
+    _projTmp.set(x, y, z).project(this.camera)
     const el = document.createElement('div')
     el.className = 'ft'
     el.textContent = str
-    el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`
-    el.style.top = `${(-v.y * 0.5 + 0.5) * window.innerHeight}px`
+    el.style.left = `${(_projTmp.x * 0.5 + 0.5) * window.innerWidth}px`
+    el.style.top = `${(-_projTmp.y * 0.5 + 0.5) * window.innerHeight}px`
     this.fxLayer.appendChild(el)
     window.setTimeout(() => el.remove(), 900)
   }
