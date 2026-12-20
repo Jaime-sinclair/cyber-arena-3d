@@ -353,10 +353,10 @@ export class Session {
     this.enemies.get(target.id)?.actor.hit()
     const from = this.playerActors[this.localId]?.muzzle() ?? new THREE.Vector3()
     const hitY = KINDS[target.kind].scale * 4.5
-    this.vfx.showBeam(from, new THREE.Vector3(target.x, hitY, target.z), 0.11)
-    this.vfx.impactFlash(from.x, from.y, from.z, 0x38bdf8, 0.75, 0.08)
-    this.vfx.impactFlash(target.x, hitY, target.z, 0xf59e0b, 1.15, 0.11)
-    this.vfx.sparkBurst(target.x, hitY * 0.75, target.z, 0x38bdf8, 6, 0.85)
+    this.vfx.showBeam(from, new THREE.Vector3(target.x, hitY, target.z), 0.1)
+    this.vfx.impactFlash(from.x, from.y, from.z, 0xffd9a0, 0.75, 0.08)
+    this.vfx.impactFlash(target.x, hitY, target.z, 0xffd9a0, 1.25, 0.11)
+    this.vfx.sparkBurst(target.x, hitY * 0.75, target.z, 0xffd9a0, 7, 0.85)
     this.vfx.addKick(0.14)
   }
 
