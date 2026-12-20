@@ -43,6 +43,14 @@ export interface Template {
   skinned: boolean
 }
 
+export interface AnimPack {
+  scene: THREE.Object3D
+  clips: THREE.AnimationClip[]
+}
+
+const ANIMS_URL = 'models/anims.glb'
+const ANIMS_WEIGHT = 218_400
+
 export type AssetsState = 'idle' | 'loading' | 'ready' | 'failed'
 
 type ReadyListener = () => void
@@ -55,6 +63,7 @@ class AssetLibrary {
   private hdWanted = true
   private readonly templates = new Map<TemplateKey, Template>()
   private readonly failed = new Set<TemplateKey>()
+  private animPack: AnimPack | null = null
   private readonly readyListeners = new Set<ReadyListener>()
   private readyPromise: Promise<void> | null = null
   private readyResolve: (() => void) | null = null
@@ -76,6 +85,10 @@ class AssetLibrary {
 
   get(key: TemplateKey): Template | null {
     return this.templates.get(key) ?? null
+  }
+
+  getAnims(): AnimPack | null {
+    return this.animPack
   }
 
   /** True when a load pass is in flight (sessions show the progress gate). */
@@ -117,17 +130,37 @@ class AssetLibrary {
     })())
 
     const base = import.meta.env.BASE_URL ?? './'
-    const totalWeight = SPECS.reduce((s, f) => s + f.weight, 0)
-    const loaded = new Map<TemplateKey, number>()
+    const totalWeight = SPECS.reduce((s, f) => s + f.weight, 0) + ANIMS_WEIGHT
+    const loaded = new Map<string, number>()
     const tick = (): void => {
-      let done = 0
+      let done = (loaded.get('__anims__') ?? 0) * ANIMS_WEIGHT
       for (const f of SPECS) done += (loaded.get(f.key) ?? 0) * f.weight
       this.progress = Math.min(1, done / totalWeight)
     }
     tick()
 
-    void Promise.all(
-      SPECS.map(spec =>
+    const animPromise = loader.loadAsync(base + ANIMS_URL, ev => {
+      if (ev.total > 0) {
+        loaded.set('__anims__', Math.min(1, ev.loaded / ev.total))
+        tick()
+      }
+    }).then(
+      gltf => {
+        loaded.set('__anims__', 1)
+        tick()
+        gltf.scene.updateMatrixWorld(true)
+        this.animPack = { scene: gltf.scene, clips: gltf.animations }
+      },
+      () => {
+        loaded.set('__anims__', 1)
+        tick()
+        console.warn(`[assets] ${ANIMS_URL} unavailable — using procedural animation fallback`)
+      },
+    )
+
+    void Promise.all([
+      animPromise,
+      ...SPECS.map(spec =>
         loader.loadAsync(base + spec.url, ev => {
           if (ev.total > 0) {
             loaded.set(spec.key, Math.min(1, ev.loaded / ev.total))
@@ -148,7 +181,7 @@ class AssetLibrary {
           },
         ),
       ),
-    ).then(() => {
+    ]).then(() => {
       // Character pack ready if at least the four bodies + one gun survived.
       const bodies = (['player', 'runner', 'grunt', 'boss'] as TemplateKey[]).filter(k => this.templates.has(k))
       this.state = bodies.length >= 3 ? 'ready' : 'failed'
@@ -174,6 +207,7 @@ class AssetLibrary {
       })
     }
     this.templates.clear()
+    this.animPack = null
   }
 }
 
