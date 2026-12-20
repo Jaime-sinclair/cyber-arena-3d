@@ -409,4 +409,68 @@ describe('ai & steering', () => {
     expect(p.ang).toBeCloseTo(COMBAT_FACING, 5)
     expect(sim.enemies.length).toBeGreaterThan(0)
   })
+
+  it('fans advancing enemies across lanes and honors manual candidate preference on shared letters', () => {
+    const sim = new Sim({ seed: 'stage3-ai', playerCount: 1 })
+    drive(sim, 5)
+    expect(sim.enemies.length).toBeGreaterThanOrEqual(2)
+    // Shared starting letter tie-breaker: selecting eB as candidate prioritizes eB on first key press.
+    const eA = sim.enemies[0]!
+    const eB = sim.enemies[1]!
+    eA.seq = 'ASK'
+    eB.seq = 'ART'
+    eA.x = -6; eA.z = 26
+    eB.x = 6; eB.z = 16
+    // Cycle until eB is preferred standby candidate.
+    let guard = 0
+    while (sim.bestTargetId(0) !== eB.id && guard++ < sim.enemies.length + 2) {
+      sim.cycleCandidate(0)
+    }
+    expect(sim.bestTargetId(0)).toBe(eB.id)
+    expect(sim.typeKey(0, 'A')).toBe('advance')
+    expect(sim.players[0]!.lockId).toBe(eB.id)
+  })
+
+  it('recharges +1 Armor at 10x combo mastery and fires elimination milestones', () => {
+    const sim = new Sim({ seed: 'stage7-mastery', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+    p.armor = 2
+    p.combo = 9
+    const e = sim.enemies[0]!
+    expect(sim.typeKey(0, e.seq[0]!)).toBe('advance')
+    expect(p.combo).toBe(10)
+    expect(p.armor).toBe(3)
+    // 10th kill sets milestone flag on kill event.
+    sim.kills = 9
+    while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+    const killEv = sim.events.find(ev => ev.t === 'kill') as { milestone?: boolean } | undefined
+    expect(killEv?.milestone).toBe(true)
+  })
+
+  it('telegraphs boss shockwaves with windup before release and clears hazards on defeat', () => {
+    const sim = new Sim({ seed: 'stage8-boss', playerCount: 1 })
+    drive(sim, 3)
+    sim.debugAddKills(100)
+    sim.events.length = 0
+    // Step 4.2 seconds: boss shockwave triggers windup event prior to shockwave release.
+    drive(sim, 260)
+    const windupIdx = sim.events.findIndex(ev => ev.t === 'windup' && ev.kind === 'BOSS')
+    const shockIdx = sim.events.findIndex(ev => ev.t === 'shock')
+    expect(windupIdx).toBeGreaterThanOrEqual(0)
+    expect(shockIdx).toBeGreaterThan(windupIdx)
+
+    // Defeating the boss clears active hazards cleanly.
+    const boss = sim.boss!
+    while (sim.boss) {
+      for (const ch of boss.seq) {
+        if (!sim.boss) break
+        sim.debugTypeAt(0, ch, boss.id)
+      }
+      drive(sim, 1)
+    }
+    expect(sim.over).toBe(1)
+    expect(sim.shocks.length).toBe(0)
+    expect(sim.bullets.length).toBe(0)
+  })
 })

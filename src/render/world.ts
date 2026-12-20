@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ARENA, OBSTACLES } from '../core/constants'
+import { ARENA, OBSTACLES, type GamePhase } from '../core/constants'
 import { assets } from './assets'
 
 function makeTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void, repeat = 1): THREE.CanvasTexture {
@@ -647,17 +647,28 @@ export class World {
   }
 
   /** Smoothly transition lighting & atmospheric state across waves and boss encounters. */
-  setAtmosphere(wave: number, bossActive: boolean): void {
-    if (bossActive || wave >= 3) {
-      this.targetBg.setHex(0x887b75)
-      this.targetFog.setHex(0x8d7f78)
+  setAtmosphere(wave: number, bossActive: boolean, phase: GamePhase = 'COMBAT', bossPhase = 1): void {
+    if (phase === 'INTERMISSION' || phase === 'ACTIVATING') {
+      this.targetBg.setHex(0xc2bcad)
+      this.targetFog.setHex(0xc6bfb0)
+      this.targetSun.setHex(0xffe0b5)
+      this.targetBeacon.setHex(0x34d399)
+      this.targetFogDensity = 0.0016
+      this.targetSunIntensity = 2.45
+      this.dustRate = 0.006
+      this.floodHeadMat.emissiveIntensity = 0.3
+      this.floodConeMat.opacity = 0.035
+    } else if (bossActive || wave >= 3) {
+      const p3 = bossPhase >= 3
+      this.targetBg.setHex(p3 ? 0x7b6a64 : 0x887b75)
+      this.targetFog.setHex(p3 ? 0x82716b : 0x8d7f78)
       this.targetSun.setHex(0xeba888)
       this.targetBeacon.setHex(0xe84a2c)
-      this.targetFogDensity = 0.0024
+      this.targetFogDensity = p3 ? 0.0026 : 0.0024
       this.targetSunIntensity = 2.0
-      this.dustRate = 0.025
-      this.floodHeadMat.emissiveIntensity = 0.9
-      this.floodConeMat.opacity = 0.075
+      this.dustRate = p3 ? 0.032 : 0.025
+      this.floodHeadMat.emissiveIntensity = p3 ? 1.05 : 0.9
+      this.floodConeMat.opacity = p3 ? 0.085 : 0.075
     } else if (wave === 2) {
       this.targetBg.setHex(0xa89d8d)
       this.targetFog.setHex(0xad9f8c)

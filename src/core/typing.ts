@@ -46,18 +46,19 @@ export const VOCABULARY_BANK: Record<VocabLevel, readonly string[]> = {
     'steady', 'sniper',
   ],
   ADVANCED: [
-    'storm', 'squad', 'crack', 'target', 'sprint', 'reload', 'impact', 'danger',
-    'trigger', 'barrage', 'armored', 'phantom', 'assault', 'command', 'warhead',
-    'breaker', 'striker', 'sentinel', 'operator', 'defender', 'tactical',
-    'training', 'protocol', 'vanguard', 'crossfire', 'kinetic', 'overwatch',
+    'blitz', 'cyber', 'lance', 'proxy', 'shred', 'steel', 'vapor',
+    'danger', 'trigger', 'barrage', 'armored', 'phantom', 'assault', 'command', 'warhead',
+    'breaker', 'striker', 'sentinel', 'operator', 'defender', 'tactical', 'payload',
+    'training', 'protocol', 'vanguard', 'crossfire', 'kinetic', 'overwatch', 'cipher',
     'precision', 'barricade', 'ricochet', 'shockwave', 'telemetry', 'intercept',
-    'calibrate', 'stabilize', 'momentum', 'escalation', 'perimeter',
+    'calibrate', 'stabilize', 'momentum', 'escalation', 'perimeter', 'uplink',
   ],
   EXPERT: [
-    'warhead', 'armored', 'barrage', 'striker', 'sentinel',
-    'juggernaut', 'cybernetics', 'overclocked', 'ballistics', 'annihilate',
-    'exoskeleton', 'unstoppable', 'suppression', 'transponder', 'equilibrium',
-    'synchronized', 'hypervelocity', 'countermeasure', 'reconnaissance',
+    'override', 'mainframe', 'backdoor', 'firewall', 'datapad', 'blackout', 'killswitch',
+    'cyberware', 'neuralink', 'encryption', 'bandwidth', 'overclock', 'juggernaut',
+    'cybernetics', 'overclocked', 'ballistics', 'annihilate', 'exoskeleton',
+    'unstoppable', 'suppression', 'transponder', 'equilibrium', 'synchronized',
+    'hypervelocity', 'countermeasure', 'reconnaissance',
   ],
 }
 
@@ -191,21 +192,22 @@ export class CurriculumTracker {
       }
     }
 
-    // 2. Build candidate pool from unlocked levels respecting wave length envelopes.
+    // 2. Build candidate pool prioritizing current level before falling back to earlier unlocked tiers.
     const levelIdx = VOCAB_LEVEL_ORDER.indexOf(level)
     const unlockedLevels = VOCAB_LEVEL_ORDER.slice(0, levelIdx + 1)
-    const rawPool: string[] = []
-    for (const lv of unlockedLevels) {
-      for (const w of VOCABULARY_BANK[lv]) rawPool.push(w.toUpperCase())
-    }
-    // Also guarantee exact-length boss/wave words are always present.
-    const lengthOk = rawPool.filter(w => {
+    const lengthFilter = (w: string): boolean => {
       if (kind === 'BOSS') return w.length === targetLen
       if (wave === 2) return w.length >= 4 && w.length <= 5
       if (wave === 1) return w.length >= 3 && w.length <= 4
       return w.length >= 4 && w.length <= Math.max(targetLen + 1, 7)
-    })
-    const pool = lengthOk.length ? lengthOk : [selectTrainingWord(kind, kills, rng.int(100)).toUpperCase()]
+    }
+    const currentPool = VOCABULARY_BANK[level].map(w => w.toUpperCase()).filter(lengthFilter)
+    const rawPool: string[] = []
+    for (const lv of unlockedLevels) {
+      for (const w of VOCABULARY_BANK[lv]) rawPool.push(w.toUpperCase())
+    }
+    const lengthOk = rawPool.filter(lengthFilter)
+    const pool = currentPool.length >= 4 ? currentPool : lengthOk.length ? lengthOk : [selectTrainingWord(kind, kills, rng.int(100)).toUpperCase()]
 
     // Filter hierarchy: unmastered + not active + not recent + unique starting letter.
     const filter = (allowMastered: boolean, allowRecent: boolean, allowSameFirst: boolean, allowActive: boolean): string[] =>

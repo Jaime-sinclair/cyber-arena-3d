@@ -136,6 +136,7 @@ export class GlbActor implements ActorView {
   private moveW = 0
   private aimW = 0
   private strafeW = 0
+  private turnW = 0
   private staggerW = 0
   private windupW = 0
   private recoverW = 0
@@ -486,6 +487,7 @@ export class GlbActor implements ActorView {
     this.moveW = 0
     this.aimW = 0
     this.strafeW = 0
+    this.turnW = 0
     this.staggerW = 0
     this.windupW = 0
     this.recoverW = 0
@@ -530,6 +532,8 @@ export class GlbActor implements ActorView {
     this.moveW += ((st.moving && alive ? 1 : 0) - this.moveW) * k
     this.aimW += (((st.aiming || (st.windup ?? 0) > 0) && alive ? 1 : 0) - this.aimW) * (1 - Math.exp(-dt * 10))
     this.strafeW += (((st.strafe ?? 0) * (alive ? 1 : 0)) - this.strafeW) * k
+    const turnNorm = alive ? Math.max(-1, Math.min(1, (st.turnRate ?? 0) / 3.2)) : 0
+    this.turnW += (turnNorm - this.turnW) * k
     this.staggerW += ((st.stagger && alive ? 1 : 0) - this.staggerW) * (1 - Math.exp(-dt * 16))
     this.windupW += (((st.windup ?? 0) * (alive ? 1 : 0)) - this.windupW) * (1 - Math.exp(-dt * 14))
     this.recoverW += (((st.recover ?? 0) * (alive ? 1 : 0)) - this.recoverW) * (1 - Math.exp(-dt * 12))
@@ -548,7 +552,9 @@ export class GlbActor implements ActorView {
     this.hurtT = Math.max(0, this.hurtT - dt)
     const hurt = Math.max(this.staggerW * 0.85, this.hurtT > 0 ? Math.sin((this.hurtT / 0.4) * Math.PI) : 0)
     const breathe = Math.sin(this.t * 1.7 + this.seed) * 0.025
-    const w = this.moveW * cfg.swing
+    const strideScale = Math.min(1.15, Math.max(0.32, (st.speed || 12) / 12))
+    const w = this.moveW * cfg.swing * strideScale
+    const idleStance = (1 - this.moveW) * this.aimW * 0.14
 
     /* ---- death: tip over backwards and let go ---- */
     if (this.dead) {
@@ -567,26 +573,26 @@ export class GlbActor implements ActorView {
 
     /* ---- hips: bob + sway + strafe roll ---- */
     const hips = this.j.hips
-    const strafeRoll = this.strafeW * 0.14
+    const strafeRoll = this.strafeW * 0.14 + this.turnW * 0.12
     if (hips) {
-      const bob = Math.abs(s) * this.hipsRestY * 0.028 * cfg.bob * this.moveW + breathe * this.hipsRestY * 0.1 - this.staggerW * this.hipsRestY * 0.06
+      const bob = Math.abs(s) * this.hipsRestY * 0.028 * cfg.bob * this.moveW * strideScale + breathe * this.hipsRestY * 0.1 - idleStance * this.hipsRestY * 0.08 - this.staggerW * this.hipsRestY * 0.06
       hips.bone.position.y += (this.hipsRestY + bob - hips.bone.position.y) * k
-      swing(hips, -this.staggerW * 0.12, s * 0.055 * w + strafeRoll * 0.5)
-      hips.bone.rotation.y = s * 0.09 * w - this.strafeW * 0.22
+      swing(hips, -this.staggerW * 0.12 + idleStance * 0.25, s * 0.055 * w + strafeRoll * 0.5)
+      hips.bone.rotation.y = s * 0.09 * w - this.strafeW * 0.22 + this.turnW * 0.14 - idleStance * 0.7
     }
 
     /* ---- spine + head ---- */
-    const lean = cfg.lean * this.moveW - hurt * 0.26 - this.windupW * 0.14 + this.recoverW * 0.12
+    const lean = cfg.lean * this.moveW - hurt * 0.26 - this.windupW * 0.14 + this.recoverW * 0.12 + idleStance * 0.35
     if (this.j.spine) swing(this.j.spine, lean + breathe, -s * 0.04 * w + strafeRoll * 0.7)
     if (this.j.spine1) swing(this.j.spine1, breathe * 0.6 + hurt * 0.1, -s * 0.035 * w - hurt * 0.1)
     if (this.j.spine2) swing(this.j.spine2, -lean * 0.4, s * 0.02 * w)
     if (this.j.neck) swing(this.j.neck, -lean * 0.5 + hurt * 0.16, s * 0.012 * w)
     if (this.j.head) {
       const look = Math.sin(this.t * 0.6 + this.seed) * 0.05 * (1 - this.moveW)
-      swing(this.j.head, -lean * 0.3 + hurt * 0.28 + this.windupW * 0.12, look - strafeRoll * 0.4)
+      swing(this.j.head, -lean * 0.3 + hurt * 0.28 + this.windupW * 0.12, look - strafeRoll * 0.4 - this.turnW * 0.16)
     }
 
-    /* ---- legs: walk cycle + strafe/stagger ---- */
+    /* ---- legs: walk cycle + braced combat idle + strafe/stagger ---- */
     const air = st.air
     const legAmp = 0.62 * w
     const uplegL = this.j.uplegL
@@ -600,10 +606,10 @@ export class GlbActor implements ActorView {
       if (legR) swing(legR, 0.45, 0)
     } else {
       const stagBend = this.staggerW * 0.3
-      if (uplegL) swing(uplegL, s * legAmp - 0.03 + this.staggerW * 0.2, -0.05 - Math.abs(s) * 0.03 * w - Math.max(0, -this.strafeW) * 0.15)
-      if (uplegR) swing(uplegR, -s * legAmp - 0.03 - this.staggerW * 0.15, 0.05 + Math.abs(s) * 0.03 * w + Math.max(0, this.strafeW) * 0.15)
-      if (legL) swing(legL, Math.max(0, -s) * (1.05 * cfg.swing + 0.35) * Math.max(0.25, this.moveW) + 0.06 + stagBend, 0)
-      if (legR) swing(legR, Math.max(0, s) * (1.05 * cfg.swing + 0.35) * Math.max(0.25, this.moveW) + 0.06 + stagBend * 0.8, 0)
+      if (uplegL) swing(uplegL, s * legAmp - 0.03 - idleStance + this.staggerW * 0.2, -0.05 - Math.abs(s) * 0.03 * w - Math.max(0, -this.strafeW) * 0.15)
+      if (uplegR) swing(uplegR, -s * legAmp - 0.03 + idleStance * 1.15 - this.staggerW * 0.15, 0.05 + Math.abs(s) * 0.03 * w + Math.max(0, this.strafeW) * 0.15)
+      if (legL) swing(legL, Math.max(0, -s) * (1.05 * cfg.swing + 0.35) * Math.max(0.25, this.moveW * strideScale) + 0.06 + idleStance * 0.7 + stagBend, 0)
+      if (legR) swing(legR, Math.max(0, s) * (1.05 * cfg.swing + 0.35) * Math.max(0.25, this.moveW * strideScale) + 0.06 + idleStance * 0.45 + stagBend * 0.8, 0)
       if (this.j.footL) swing(this.j.footL, -s * 0.28 * w - 0.04, 0)
       if (this.j.footR) swing(this.j.footR, s * 0.28 * w - 0.04, 0)
     }

@@ -162,6 +162,8 @@ export interface ActorAnimState {
   windup?: number
   /** Attack recovery progress (0..1). */
   recover?: number
+  /** Yaw angular velocity in rad/s for turn-into-motion lean. */
+  turnRate?: number
   /** Animation event hook invoked on grounded footstep impacts. */
   onStep?: () => void
 }
@@ -196,6 +198,7 @@ export class Actor implements ActorView {
   private moveW = 0
   private aimW = 0
   private strafeW = 0
+  private turnW = 0
   private staggerW = 0
   private windupW = 0
   private recoverW = 0
@@ -279,6 +282,7 @@ export class Actor implements ActorView {
     this.staggerW = 0
     this.windupW = 0
     this.recoverW = 0
+    this.turnW = 0
     this.root.rotation.x = 0
     this.root.scale.setScalar(this.baseScale * 0.25)
   }
@@ -309,6 +313,8 @@ export class Actor implements ActorView {
     this.moveW += ((st.moving && alive ? 1 : 0) - this.moveW) * blendK
     this.aimW += (((st.aiming || (st.windup ?? 0) > 0) && alive ? 1 : 0) - this.aimW) * (1 - Math.exp(-dt * 10))
     this.strafeW += (((st.strafe ?? 0) * (alive ? 1 : 0)) - this.strafeW) * blendK
+    const turnNorm = alive ? Math.max(-1, Math.min(1, (st.turnRate ?? 0) / 3.2)) : 0
+    this.turnW += (turnNorm - this.turnW) * blendK
     this.staggerW += ((st.stagger && alive ? 1 : 0) - this.staggerW) * (1 - Math.exp(-dt * 16))
     this.windupW += (((st.windup ?? 0) * (alive ? 1 : 0)) - this.windupW) * (1 - Math.exp(-dt * 14))
     this.recoverW += (((st.recover ?? 0) * (alive ? 1 : 0)) - this.recoverW) * (1 - Math.exp(-dt * 12))
@@ -350,16 +356,19 @@ export class Actor implements ActorView {
 
     const hurt = Math.max(this.staggerW * 0.85, this.hurtT > 0 ? Math.sin((this.hurtT / 0.4) * Math.PI) : 0)
     const w = this.moveW
-    const lean = 0.16 * w - hurt * 0.5 - rec * 0.1 - this.windupW * 0.18 + this.recoverW * 0.14
-    const strafeRoll = this.strafeW * 0.14
-    hips.position.y += (2.8 + Math.abs(s) * 0.13 * w + breathe * (1 - w) - this.staggerW * 0.25 - this.recoverW * 0.12 - hips.position.y) * k
-    hips.rotation.y += (s * 0.08 * w - this.strafeW * 0.2 - hips.rotation.y) * k
-    ease(j.spine!, lean + breathe, s * 0.05 * w + strafeRoll)
-    ease(j.head!, -0.07 * w + hurt * 0.42 + this.windupW * 0.12, -strafeRoll * 0.5)
-    ease(j.legL!, s * 0.8 * w + this.staggerW * 0.22, -Math.max(0, -this.strafeW) * 0.16)
-    ease(j.legR!, -s * 0.8 * w - this.staggerW * 0.18, Math.max(0, this.strafeW) * 0.16)
-    ease(j.shinL!, Math.max(0, -s) * 1.1 * w + 0.1 + this.staggerW * 0.35)
-    ease(j.shinR!, Math.max(0, s) * 1.1 * w + 0.1 + this.staggerW * 0.25)
+    // Scale stride amplitude with normalized speed to eliminate foot-sliding when creeping.
+    const stride = w * Math.min(1.15, Math.max(0.32, (st.speed || 12) / 12))
+    const idleStance = (1 - w) * this.aimW * 0.16
+    const lean = 0.16 * w - hurt * 0.5 - rec * 0.1 - this.windupW * 0.18 + this.recoverW * 0.14 + idleStance * 0.35
+    const strafeRoll = this.strafeW * 0.14 + this.turnW * 0.12
+    hips.position.y += (2.8 + Math.abs(s) * 0.13 * stride + breathe * (1 - w) - idleStance * 0.35 - this.staggerW * 0.25 - this.recoverW * 0.12 - hips.position.y) * k
+    hips.rotation.y += (s * 0.08 * stride - this.strafeW * 0.2 + this.turnW * 0.14 - idleStance * 0.8 - hips.rotation.y) * k
+    ease(j.spine!, lean + breathe, s * 0.05 * stride + strafeRoll)
+    ease(j.head!, -0.07 * w + hurt * 0.42 + this.windupW * 0.12, -strafeRoll * 0.5 - this.turnW * 0.18)
+    ease(j.legL!, s * 0.8 * stride - idleStance + this.staggerW * 0.22, -Math.max(0, -this.strafeW) * 0.16)
+    ease(j.legR!, -s * 0.8 * stride + idleStance * 1.15 - this.staggerW * 0.18, Math.max(0, this.strafeW) * 0.16)
+    ease(j.shinL!, Math.max(0, -s) * 1.1 * stride + 0.1 + idleStance * 0.8 + this.staggerW * 0.35)
+    ease(j.shinR!, Math.max(0, s) * 1.1 * stride + 0.1 + idleStance * 0.5 + this.staggerW * 0.25)
     if (st.air) {
       ease(j.legL!, -0.6)
       ease(j.legR!, 0.25)
