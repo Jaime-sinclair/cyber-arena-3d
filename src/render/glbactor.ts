@@ -633,8 +633,9 @@ export class GlbActor implements ActorView {
 
   private addMuzzleFlash(): void {
     const flashMat = new THREE.MeshBasicMaterial({ color: 0xbff6ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })
-    // Flash size in model units (≈cm) so it reads at ACTOR_H scale in world.
-    const flash = new THREE.Mesh(new THREE.SphereGeometry(11, 10, 8), flashMat)
+    // Scale flash radius proportionally to character height so cm- and dm-unit GLBs match at world scale.
+    const flashR = Math.max(0.05, this.charH * 0.055)
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(flashR, 10, 8), flashMat)
     flash.visible = false
     flash.name = 'muzzleFlash'
     this.muzzleNode.add(flash)
@@ -643,7 +644,7 @@ export class GlbActor implements ActorView {
       // No weapon: hang the flash off the right hand instead.
       const hand = this.j.handR ?? this.j.hips
       hand?.bone.add(this.muzzleNode)
-      this.muzzleNode.position.set(0, -8, 3)
+      this.muzzleNode.position.set(0, -this.charH * 0.04, this.charH * 0.015)
     }
   }
 
