@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "assets:optimize": "node scripts/optimize-models.mjs",
+    "assets:anims": "node scripts/pack-anims.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

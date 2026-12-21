@@ -1,16 +1,114 @@
 /**
  * GLB actors: the compressed artist models (Mixamo rigs) brought to life with
- * a fully procedural animation layer — walk/run cycles, aim poses, recoil,
- * hit flinches, deaths, and spring-driven secondary motion on cloth/horn/
- * rope/chain bones. Guns are auto-fitted: barrel orientation and grip
- * position are derived from the mesh itself, then aligned so the weapon
- * points down the holder's forward axis exactly when the aim pose is active.
+ * retargeted Mixamo AnimationMixer clips (idle, rifle aim, rifle run, sprint,
+ * hit reaction, falling death) plus procedural recoil/layering, spring-driven
+ * secondary motion on cloth/horn/rope/chain bones, and a full procedural
+ * animation fallback if anims.glb is unavailable.
  */
 import * as THREE from 'three'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { ACTOR_H } from '../core/constants'
-import { assets, type TemplateKey } from './assets'
+import { assets, type AnimPack, type TemplateKey } from './assets'
 import type { ActorAnimState, ActorView } from './actor'
+
+type AnimClipName = 'idle' | 'rifleAim' | 'rifleRun' | 'run' | 'hit' | 'death'
+type ClipSet = Partial<Record<AnimClipName, THREE.AnimationClip>>
+
+let cachedPack: AnimPack | null = null
+const retargetCache = new Map<TemplateKey, ClipSet>()
+
+const _wqSrc = new THREE.Quaternion()
+const _pqSrc = new THREE.Quaternion()
+const _wqTgt = new THREE.Quaternion()
+const _pqTgt = new THREE.Quaternion()
+const _preQ = new THREE.Quaternion()
+const _srcKeyQ = new THREE.Quaternion()
+const _outKeyQ = new THREE.Quaternion()
+
+/**
+ * Retarget Mixamo quaternion tracks from `pack.scene` onto a raw T-pose template
+ * rig using rest-pose world conjugation: q_tgt = (P_t^-1 * P_s) * q_src * (W_s^-1 * W_t).
+ * Cached once per TemplateKey so spawning dozens of enemies has zero overhead.
+ */
+function getRetargetedClips(key: TemplateKey, templateScene: THREE.Object3D): ClipSet | null {
+  const pack = assets.getAnims()
+  if (!pack) return null
+  if (cachedPack !== pack) {
+    retargetCache.clear()
+    cachedPack = pack
+  }
+  const existing = retargetCache.get(key)
+  if (existing) return existing
+
+  pack.scene.updateMatrixWorld(true)
+  templateScene.updateMatrixWorld(true)
+
+  const srcBones = new Map<string, THREE.Object3D>()
+  pack.scene.traverse(o => {
+    if (o.name.startsWith('mixamorig')) srcBones.set(o.name, o)
+  })
+  const tgtBones = new Map<string, THREE.Object3D>()
+  templateScene.traverse(o => {
+    if (o.name.startsWith('mixamorig')) tgtBones.set(o.name, o)
+  })
+
+  const boneXforms = new Map<string, { pre: THREE.Quaternion; post: THREE.Quaternion }>()
+  for (const [name, sb] of srcBones) {
+    const tb = tgtBones.get(name)
+    if (!tb) continue
+    sb.getWorldQuaternion(_wqSrc)
+    if (sb.parent) sb.parent.getWorldQuaternion(_pqSrc)
+    else _pqSrc.identity()
+    tb.getWorldQuaternion(_wqTgt)
+    if (tb.parent) tb.parent.getWorldQuaternion(_pqTgt)
+    else _pqTgt.identity()
+    const pre = _pqTgt.clone().invert().multiply(_pqSrc)
+    const post = _wqSrc.clone().invert().multiply(_wqTgt)
+    boneXforms.set(name, { pre, post })
+  }
+
+  const out: ClipSet = {}
+  for (const clip of pack.clips) {
+    const tracks: THREE.KeyframeTrack[] = []
+    for (const tr of clip.tracks) {
+      if (!tr.name.endsWith('.quaternion')) continue
+      const boneName = tr.name.slice(0, -'.quaternion'.length)
+      const xf = boneXforms.get(boneName)
+      if (!xf) continue
+      const srcVals = tr.values
+      const dstVals = new Float32Array(srcVals.length)
+      for (let i = 0; i < srcVals.length; i += 4) {
+        _srcKeyQ.set(srcVals[i]!, srcVals[i + 1]!, srcVals[i + 2]!, srcVals[i + 3]!)
+        _preQ.copy(xf.pre).multiply(_srcKeyQ).multiply(xf.post)
+        _outKeyQ.copy(_preQ).normalize()
+        dstVals[i] = _outKeyQ.x
+        dstVals[i + 1] = _outKeyQ.y
+        dstVals[i + 2] = _outKeyQ.z
+        dstVals[i + 3] = _outKeyQ.w
+      }
+      tracks.push(new THREE.QuaternionKeyframeTrack(tr.name, tr.times, dstVals))
+    }
+    if (tracks.length > 0) {
+      out[clip.name as AnimClipName] = new THREE.AnimationClip(clip.name, clip.duration, tracks)
+    }
+  }
+
+  retargetCache.set(key, out)
+  return out
+}
+
+/** Pose a skeleton instance to frame 0 of a clip (used once to align gunMount). */
+function applyClipFrame0(root: THREE.Object3D, clip: THREE.AnimationClip): Map<THREE.Object3D, THREE.Quaternion> {
+  const saved = new Map<THREE.Object3D, THREE.Quaternion>()
+  for (const tr of clip.tracks) {
+    if (!tr.name.endsWith('.quaternion')) continue
+    const bone = root.getObjectByName(tr.name.slice(0, -'.quaternion'.length))
+    if (!bone) continue
+    saved.set(bone, bone.quaternion.clone())
+    bone.quaternion.set(tr.values[0]!, tr.values[1]!, tr.values[2]!, tr.values[3]!)
+  }
+  return saved
+}
 
 export type GlbRole = 'PLAYER' | 'PLAYER2' | 'RUNNER' | 'GRUNT' | 'FLANKER' | 'ELITE' | 'BOSS'
 
@@ -145,11 +243,20 @@ export class GlbActor implements ActorView {
   private prevWorldPos = new THREE.Vector3()
   private velLocal = new THREE.Vector3()
 
+  private mixer: THREE.AnimationMixer | null = null
+  private clips: ClipSet | null = null
+  private actions: Partial<Record<AnimClipName, THREE.AnimationAction>> = {}
+  private deadTriggered = false
+  private prevClipStep = -1
+
   constructor(role: GlbRole) {
     const cfg = ROLES[role]
     this.cfg = cfg
     const template = assets.get(cfg.template)
     if (!template) throw new Error(`template ${cfg.template} unavailable`)
+
+    // Compute/reuse retargeted Mixamo clips against the raw T-pose template before base posing.
+    this.clips = getRetargetedClips(cfg.template, template.scene)
 
     this.inner = cloneSkeleton(template.scene) as THREE.Group
     this.root.add(this.inner)
@@ -167,6 +274,7 @@ export class GlbActor implements ActorView {
     this.snapshotBones()
     if (cfg.gun) this.attachGun(cfg.gun.key, cfg.gun.lenFrac)
     this.addMuzzleFlash()
+    this.initMixer()
     this.root.scale.setScalar(0.25)
   }
 
@@ -404,19 +512,29 @@ export class GlbActor implements ActorView {
     this.gunMount.name = 'gunMount'
     this.gunMount.add(gunInner)
 
-    // --- align: pose the arm at aim, then lock the mount to world identity ---
+    // --- align: pose at rifleAim frame 0 when Mixamo clips exist, else procedural aim pose ---
     const aim = this.computeAimPose()
     const armR = this.j.armR!
     const foreR = this.j.foreR!
-    armR.bone.quaternion.copy(aim.arm)
-    foreR.bone.quaternion.copy(aim.fore)
-    this.root.updateMatrixWorld(true)
-    const handQ = this.j.handR.bone.getWorldQuaternion(_q1)
-    this.gunMount.quaternion.copy(handQ.invert())
-    this.j.handR.bone.add(this.gunMount)
-    // Restore the relaxed stance (computeAimPose also saved the aim quats).
-    armR.bone.quaternion.copy(armR.restQ)
-    foreR.bone.quaternion.copy(foreR.restQ)
+    const rifleAimClip = this.clips?.rifleAim
+    if (rifleAimClip) {
+      const saved = applyClipFrame0(this.inner, rifleAimClip)
+      this.root.updateMatrixWorld(true)
+      const handQ = this.j.handR.bone.getWorldQuaternion(_q1)
+      this.gunMount.quaternion.copy(handQ.invert())
+      this.j.handR.bone.add(this.gunMount)
+      for (const [bone, qSaved] of saved) bone.quaternion.copy(qSaved)
+    } else {
+      armR.bone.quaternion.copy(aim.arm)
+      foreR.bone.quaternion.copy(aim.fore)
+      this.root.updateMatrixWorld(true)
+      const handQ = this.j.handR.bone.getWorldQuaternion(_q1)
+      this.gunMount.quaternion.copy(handQ.invert())
+      this.j.handR.bone.add(this.gunMount)
+      // Restore the relaxed stance (computeAimPose also saved the aim quats).
+      armR.bone.quaternion.copy(armR.restQ)
+      foreR.bone.quaternion.copy(foreR.restQ)
+    }
 
     // Muzzle node at the barrel tip (mount space).
     this.muzzleNode.position.copy(muzzlePt).sub(gripPt).multiplyScalar(gs).applyQuaternion(q)
@@ -461,10 +579,52 @@ export class GlbActor implements ActorView {
     }
   }
 
+  private initMixer(): void {
+    const clips = this.clips
+    if (!clips || !clips.idle) return
+    const mixer = new THREE.AnimationMixer(this.inner)
+    this.mixer = mixer
+    const bindLoop = (name: AnimClipName, once = false): THREE.AnimationAction | undefined => {
+      const clip = clips[name]
+      if (!clip) return undefined
+      const act = mixer.clipAction(clip)
+      act.enabled = true
+      if (once) {
+        act.setLoop(THREE.LoopOnce, 1)
+        act.clampWhenFinished = true
+      } else {
+        act.setLoop(THREE.LoopRepeat, Infinity)
+        act.time = (this.seed % 1) * clip.duration
+        act.setEffectiveWeight(name === 'idle' ? 1 : 0)
+        act.play()
+      }
+      this.actions[name] = act
+      return act
+    }
+    bindLoop('idle')
+    bindLoop('rifleAim')
+    bindLoop('rifleRun')
+    bindLoop('run')
+    bindLoop('hit', true)
+    bindLoop('death', true)
+    if (this.cfg.gun && this.actions.rifleAim) {
+      this.actions.idle?.setEffectiveWeight(0)
+      this.actions.rifleAim.setEffectiveWeight(1)
+    }
+    mixer.update(0)
+  }
+
   /* ------------------------------------------------ API ------------------------------------------------ */
 
   hit(): void {
     this.hurtT = 0.4
+    const hitAct = this.actions.hit
+    if (hitAct && !this.dead) {
+      hitAct.reset()
+      hitAct.setEffectiveTimeScale(1.15)
+      hitAct.setEffectiveWeight(0.85)
+      hitAct.play()
+    }
   }
 
   shoot(): void {
@@ -476,11 +636,16 @@ export class GlbActor implements ActorView {
   }
 
   die(): void {
-    this.dead = true
+    if (!this.dead) {
+      this.dead = true
+      this.deadTriggered = false
+    }
   }
 
   reset(): void {
     this.dead = false
+    this.deadTriggered = false
+    this.prevClipStep = -1
     this.deadT = 0
     this.spawnT = 0
     this.hurtT = 0
@@ -501,6 +666,16 @@ export class GlbActor implements ActorView {
     for (const s of this.jiggle) {
       s.bone.quaternion.copy(s.restQ)
       s.ox = s.oz = s.vx = s.vz = 0
+    }
+    if (this.mixer) {
+      this.actions.death?.stop()
+      this.actions.hit?.stop()
+      const hasGun = !!this.cfg.gun
+      this.actions.idle?.reset().setEffectiveWeight(hasGun ? 0 : 1).play()
+      this.actions.rifleAim?.reset().setEffectiveWeight(hasGun ? 1 : 0).play()
+      this.actions.run?.setEffectiveWeight(0)
+      this.actions.rifleRun?.setEffectiveWeight(0)
+      this.mixer.update(0)
     }
   }
 
@@ -555,6 +730,11 @@ export class GlbActor implements ActorView {
     const strideScale = Math.min(1.15, Math.max(0.32, (st.speed || 12) / 12))
     const w = this.moveW * cfg.swing * strideScale
     const idleStance = (1 - this.moveW) * this.aimW * 0.14
+
+    if (this.mixer && this.actions.idle) {
+      this.updateMixamo(dt, st, alive, rec, hurt)
+      return
+    }
 
     /* ---- death: tip over backwards and let go ---- */
     if (this.dead) {
@@ -650,6 +830,135 @@ export class GlbActor implements ActorView {
       if (this.j.armR) swing(this.j.armR, s * armSwing - flinch * 0.4 - windRaise, 0.06 + hurt * 0.28 - Math.sin(this.t * 1.3 + this.seed) * 0.02)
       if (this.j.foreL) swing(this.j.foreL, -0.3 - Math.max(0, s) * 0.45 * w - flinch * 0.5 - windRaise * 0.5, 0)
       if (this.j.foreR) swing(this.j.foreR, -0.3 - Math.max(0, -s) * 0.45 * w - flinch * 0.5 - windRaise * 0.5, 0)
+    }
+
+    this.updateJiggle(dt, 1)
+  }
+
+  /** Apply an additive rotation around current actor-space X/Z axes on top of Mixamo keyframes. */
+  private addPoseOffset(b: BoneCtl | undefined, ax: number, az: number): void {
+    if (!b || (Math.abs(ax) < 1e-4 && Math.abs(az) < 1e-4) || !b.bone.parent) return
+    const pwInv = b.bone.parent.getWorldQuaternion(_q1).clone().invert()
+    if (Math.abs(ax) >= 1e-4) {
+      const axisX = _v1.copy(_xAxis).applyQuaternion(pwInv)
+      b.bone.quaternion.premultiply(_q2.setFromAxisAngle(axisX, ax))
+    }
+    if (Math.abs(az) >= 1e-4) {
+      const axisZ = _v2.copy(_zAxis).applyQuaternion(pwInv)
+      b.bone.quaternion.premultiply(_q2.setFromAxisAngle(axisZ, az))
+    }
+  }
+
+  /** Mixamo AnimationMixer pose blending + additive recoil/telegraph/jiggle. */
+  private updateMixamo(dt: number, st: ActorAnimState, alive: boolean, rec: number, hurt: number): void {
+    const mixer = this.mixer!
+    const hasGun = !!this.gunMount
+    const hips = this.j.hips
+
+    if (!alive) {
+      this.deadT += dt
+      const deathAct = this.actions.death
+      if (!this.deadTriggered) {
+        this.deadTriggered = true
+        if (deathAct) {
+          deathAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play()
+        }
+      }
+      const wDeath = deathAct ? THREE.MathUtils.clamp(this.deadT / 0.14, 0, 1) : 0
+      const wOther = 1 - wDeath
+      deathAct?.setEffectiveWeight(wDeath)
+      this.actions.idle?.setEffectiveWeight(this.actions.idle.getEffectiveWeight() * wOther)
+      this.actions.rifleAim?.setEffectiveWeight(this.actions.rifleAim.getEffectiveWeight() * wOther)
+      this.actions.rifleRun?.setEffectiveWeight(this.actions.rifleRun.getEffectiveWeight() * wOther)
+      this.actions.run?.setEffectiveWeight(this.actions.run.getEffectiveWeight() * wOther)
+      this.actions.hit?.setEffectiveWeight((this.actions.hit?.getEffectiveWeight() ?? 0) * wOther)
+
+      mixer.update(dt)
+
+      if (hips) {
+        // Match Mixamo Falling_Back_Death hip drop curve (y: 1.0 -> 0.17) since .position tracks are excluded.
+        const fall = THREE.MathUtils.clamp((this.deadT - 0.15) / 0.85, 0, 1)
+        const ease = fall * fall * (3 - 2 * fall)
+        hips.bone.position.y = this.hipsRestY * (1 - 0.83 * ease)
+      }
+      if (!deathAct) {
+        const q = Math.min(1, this.deadT / 0.85) ** 2
+        this.root.rotation.x += (-1.42 * q - this.root.rotation.x) * (1 - Math.exp(-dt * 9))
+        this.relaxPose(q)
+      }
+      this.updateJiggle(dt, 0.4)
+      return
+    }
+
+    const hitAct = this.actions.hit
+    const wHit = hitAct ? THREE.MathUtils.clamp(Math.max(hurt * 0.9, this.staggerW * 0.78), 0, 0.88) : 0
+    if (hitAct && this.staggerW > 0.25 && !hitAct.isRunning()) {
+      hitAct.reset().setEffectiveTimeScale(1.1).play()
+    }
+    hitAct?.setEffectiveWeight(wHit)
+
+    const locoScale = 1 - wHit
+    const wMove = this.moveW
+    if (hasGun && this.actions.rifleAim && this.actions.rifleRun) {
+      const aimBlend = THREE.MathUtils.clamp(this.aimW, 0, 1)
+      this.actions.rifleRun.setEffectiveTimeScale(THREE.MathUtils.clamp((st.speed || 10) / 10.5, 0.65, 1.85))
+      this.actions.rifleRun.setEffectiveWeight(wMove * locoScale)
+      this.actions.rifleAim.setEffectiveWeight((1 - wMove) * aimBlend * locoScale)
+      this.actions.idle?.setEffectiveWeight((1 - wMove) * (1 - aimBlend) * locoScale)
+      this.actions.run?.setEffectiveWeight(0)
+    } else {
+      const runAct = this.actions.run
+      if (runAct) {
+        runAct.setEffectiveTimeScale(THREE.MathUtils.clamp((st.speed || 10) / 11, 0.6, 2.0))
+        runAct.setEffectiveWeight(wMove * locoScale)
+      }
+      this.actions.idle?.setEffectiveWeight((1 - wMove) * locoScale)
+      this.actions.rifleAim?.setEffectiveWeight(0)
+      this.actions.rifleRun?.setEffectiveWeight(0)
+    }
+
+    const activeRun = hasGun ? this.actions.rifleRun : this.actions.run
+    if (activeRun && !st.air && this.moveW > 0.35) {
+      const step = Math.floor((activeRun.time / activeRun.getClip().duration) * 2)
+      if (step !== this.prevClipStep) {
+        this.prevClipStep = step
+        st.onStep?.()
+      }
+    }
+
+    mixer.update(dt)
+
+    if (hips) {
+      hips.bone.position.y = this.hipsRestY * (1 - this.staggerW * 0.06)
+    }
+
+    // Subtle live gameplay layers: recoil, telegraph windup/recover, turning bank, jump tuck.
+    const strafeRoll = this.strafeW * 0.1 + this.turnW * 0.09
+    const needExtra = Math.abs(strafeRoll) > 0.005 || (hasGun && rec > 0.01) || this.windupW > 0.02 || this.recoverW > 0.02 || st.air
+    if (needExtra) this.root.updateMatrixWorld(true)
+
+    if (Math.abs(strafeRoll) > 0.005) {
+      this.addPoseOffset(this.j.spine, 0, strafeRoll * 0.5)
+      this.addPoseOffset(this.j.head, 0, -strafeRoll * 0.35)
+    }
+    if (hasGun && rec > 0.01) {
+      this.addPoseOffset(this.j.spine1, -0.07 * rec, 0)
+      this.addPoseOffset(this.j.armR, -0.18 * rec, 0)
+      this.addPoseOffset(this.j.foreR, 0.22 * rec, 0)
+    }
+    if (this.windupW > 0.02 || this.recoverW > 0.02) {
+      const windRaise = this.windupW * 0.45 - this.recoverW * 0.2
+      this.addPoseOffset(this.j.spine, -this.windupW * 0.12 + this.recoverW * 0.1, 0)
+      if (!hasGun) {
+        this.addPoseOffset(this.j.armL, -windRaise, 0)
+        this.addPoseOffset(this.j.armR, -windRaise, 0)
+      }
+    }
+    if (st.air) {
+      this.addPoseOffset(this.j.uplegL, -0.45, -0.08)
+      this.addPoseOffset(this.j.uplegR, 0.25, 0.08)
+      this.addPoseOffset(this.j.legL, 0.85, 0)
+      this.addPoseOffset(this.j.legR, 0.35, 0)
     }
 
     this.updateJiggle(dt, 1)
