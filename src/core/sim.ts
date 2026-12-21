@@ -236,7 +236,7 @@ export class Sim {
     const names = opts.names ?? ['PLAYER 1', 'PLAYER 2']
     this.players = [makePlayer(0, names[0], opts.playerCount)]
     if (opts.playerCount === 2) this.players.push(makePlayer(1, names[1], opts.playerCount))
-    this.rollBubbles()
+    this.bubbles = []
     this.rollProps()
     // Initial spawn wave happens on first step.
   }
@@ -300,23 +300,6 @@ export class Sim {
     scatter('CRATE', false)
     scatter('CRATE', false)
     scatter('CRATE', false)
-  }
-
-  private rollBubbles(): void {
-    this.bubbles = []
-    const n = 2 + this.rng.int(2)
-    for (let i = 0; i < n; i++) {
-      let x: number
-      let z: number
-      let tries = 0
-      const r = this.rng.range(9, 13)
-      do {
-        x = this.rng.range(-1, 1) * (ARENA - 18)
-        z = this.rng.range(-1, 1) * (ARENA - 18)
-        tries++
-      } while ((Math.hypot(x, z) < 20 || Math.hypot(x, z - COMBAT_ANCHOR_Z) < 18 || circleHitsObstacle(x, z, r, OBSTACLES)) && tries < 30)
-      this.bubbles.push({ x, z, r })
-    }
   }
 
   /** Threat multiplier — enemies get faster as total kills climb. */

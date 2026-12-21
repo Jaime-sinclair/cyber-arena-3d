@@ -76,7 +76,6 @@ export class Session {
   private readonly bulletPool: THREE.Mesh[] = []
   private readonly shockPool: THREE.Mesh[] = []
   private readonly pickupPool: THREE.Group[] = []
-  private readonly bubbleMeshes: THREE.Group[] = []
   private readonly propFx: PropRenderer
   /** Local player fall tracking for landing thuds. */
   private prevLocalY = 0
@@ -957,8 +956,6 @@ export class Session {
     this.syncPickups(vm, dt)
     // Holographic Checkpoint Terminal (visible during intermission/activation).
     this.syncCheckpoint(vm, dt)
-    // Bubbles.
-    this.syncBubbles(vm, dt)
     // Dynamic combat-physics props (barrels, crates).
     this.propFx.sync(vm.props, dt)
 
@@ -1076,40 +1073,6 @@ export class Session {
       h1.rotation.z += dt * 0.9
     }
   }
-
-  private syncBubbles(vm: ViewModel, _dt: number): void {
-    const key = vm.bubbles.map(b => `${b.x},${b.z},${b.r}`).join(';')
-    if (key !== this.bubbleKey) {
-      this.bubbleKey = key
-      for (const g of this.bubbleMeshes) g.removeFromParent()
-      this.bubbleMeshes.length = 0
-      vm.bubbles.forEach((b, i) => {
-        // Gas hazard: yellow-green haze dome with a painted ground ring.
-        const col = i % 2 ? 0x9aa137 : 0x7f8c2c
-        const g = new THREE.Group()
-        const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(b.r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }),
-        )
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(b.r - 0.7, b.r, 48),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }),
-        )
-        ring.rotation.x = -Math.PI / 2
-        ring.position.y = 0.15
-        g.add(dome, ring)
-        g.position.set(b.x, 0, b.z)
-        this.renderer().scene.add(g)
-        this.bubbleMeshes.push(g)
-      })
-    }
-    const t = performance.now() / 1000
-    this.bubbleMeshes.forEach((g, i) => {
-      g.children[0]?.scale.setScalar(1 + Math.sin(t * 2 + i) * 0.025)
-    })
-  }
-
-  private bubbleKey = ''
 
   /* ------------------------------------------------ lifecycle ------------------------------------------------ */
 
