@@ -1,8 +1,12 @@
 /** Shared types for the simulation, the view layer and the network protocol. */
-import type { EnemyKind, GamePhase, PickupKind } from './constants'
+import type {
+  CampaignMode, CampaignPhase, EnemyKind, GamePhase, GameState, PickupKind, WaveConfig,
+} from './constants'
 import type { CurriculumSnapshot } from './typing'
 
-export type { EnemyKind, GamePhase, PickupKind, CurriculumSnapshot }
+export type {
+  CampaignMode, CampaignPhase, EnemyKind, GamePhase, GameState, PickupKind, WaveConfig, CurriculumSnapshot,
+}
 
 export interface InputState {
   /** Movement axes, each -1 | 0 | 1 (screen-space: x right, z down). */
@@ -142,12 +146,17 @@ export type SimEvent =
       dx?: number; dz?: number; spin?: number; vy?: number }
   | { t: 'hurt'; p: number; x: number; z: number }
   | { t: 'death'; p: number; x: number; z: number }
-  | { t: 'wave'; w: number }
+  | { t: 'wave'; w: number; phase?: CampaignPhase; phaseName?: string; quota?: number }
   | { t: 'boss'; hp: number; max: number }
+  | { t: 'bossIntro'; phase: CampaignPhase }
   | { t: 'bossphase'; phase: number }
   | { t: 'seq'; id: number; seq: string; kind: EnemyKind }
   | { t: 'pickup'; p: number; x: number; z: number; kind?: PickupKind }
-  | { t: 'phase'; phase: GamePhase; nextWave: number; duration: number }
+  | {
+    t: 'phase'; phase: GamePhase; nextWave: number; duration: number;
+    gameState?: GameState; campaignPhase?: CampaignPhase; phaseName?: string;
+    bonusArmor?: number; bonusHp?: number; bonusScore?: number
+  }
   | { t: 'cp_hit'; progress: number }
   | { t: 'cp_miss' }
   | { t: 'shot'; id?: number; x: number; z: number; kind: EnemyKind }
@@ -230,6 +239,15 @@ export interface ViewModel {
   kills: number
   over: 0 | 1 | 2 // 0 running, 1 won, 2 lost
   phase?: GamePhase
+  gameState?: GameState
+  campaignPhase?: CampaignPhase
+  phaseName?: string
+  waveTotal?: number
+  waveRemaining?: number
+  totalWaves?: number
+  bossPhase?: number
+  bossIntroT?: number
+  mode?: CampaignMode
   intermissionT?: number
   intermissionMax?: number
   nextWave?: number
@@ -289,6 +307,13 @@ export interface Snapshot {
   nw?: number
   /** Checkpoint state: [reached (0/1), activationProgress] (optional for protocol compat). */
   cp?: [number, number]
+  /** Campaign state machine fields (optional for protocol compat). */
+  gs?: GameState
+  cph?: CampaignPhase
+  wt?: number
+  wr?: number
+  bp?: number
+  bi?: number
   bh: number
   bmx: number
 }

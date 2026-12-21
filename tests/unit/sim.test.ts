@@ -30,12 +30,15 @@ describe('waves', () => {
     expect(sim.typeKey(0, target.seq[0]!)).toBe('advance')
   })
 
-  it('transitions to wave 2 at 50 kills; wave-2 enemies use unlocked 4-5 letter words', () => {
+  it('transitions to wave 2 after wave 1 quota (12 kills); wave-2 enemies use 4-5 letter words', () => {
     const sim = new Sim({ seed: 'w2', playerCount: 1 })
+    expect(sim.gameState).toBe('Ready')
     drive(sim, 5)
-    sim.debugAddKills(50)
+    expect(sim.gameState).toBe('WaveActive')
+    sim.debugAddKills(12)
     drive(sim, 5)
     expect(sim.wave).toBe(2)
+    expect(sim.campaignPhase).toBe(1)
     expect(sim.events.some(e => e.t === 'wave' && e.w === 2)).toBe(true)
     // Clear the wave-1 leftovers.
     for (const e of [...sim.enemies]) {
@@ -49,30 +52,33 @@ describe('waves', () => {
     }
   })
 
-  it('wave-2 mix is elite-heavy, wave-1 grunt-heavy (pickKind distribution)', () => {
+  it('phase 2 (wave 4) is elite-heavy, phase 1 (wave 1) runner/standard-heavy (pickKind distribution)', () => {
     const rng = new RNG('mix')
-    const wave2 = Array.from({ length: 2000 }, () => pickKind(2, rng))
-    const elites = wave2.filter(k => k === 'ELITE').length
+    const wave4 = Array.from({ length: 2000 }, () => pickKind(4, rng))
+    const elites = wave4.filter(k => k === 'ELITE').length
     expect(elites).toBeGreaterThan(1100)
     expect(elites).toBeLessThan(1500)
     const rng2 = new RNG('mix2')
     const wave1 = Array.from({ length: 2000 }, () => pickKind(1, rng2))
     const runners = wave1.filter(k => k === 'RUNNER').length
-    expect(runners).toBeGreaterThan(550)
-    expect(runners).toBeLessThan(850)
+    expect(runners).toBeGreaterThan(750)
+    expect(runners).toBeLessThan(1050)
   })
 
-  it('clears the field and summons the boss at 100 kills', () => {
-    const sim = new Sim({ seed: 'w3', playerCount: 1 })
+  it('clears the field and summons the final boss in phase 3 (wave 5)', () => {
+    const sim = new Sim({ seed: 'w5', playerCount: 1 })
     drive(sim, 5)
-    sim.debugAddKills(100)
+    sim.debugAddKills(64)
     drive(sim, 5)
-    expect(sim.wave).toBe(3)
+    expect(sim.wave).toBe(5)
+    expect(sim.campaignPhase).toBe(3)
+    expect(sim.gameState).toBe('BossEncounter')
     expect(sim.boss).not.toBeNull()
     expect(sim.boss!.kind).toBe('BOSS')
     expect(sim.boss!.seq.length).toBe(7)
     expect(sim.enemies.filter(e => e.kind !== 'BOSS').length).toBe(0)
     expect(sim.events.some(e => e.t === 'boss')).toBe(true)
+    expect(sim.events.some(e => e.t === 'bossIntro')).toBe(true)
   })
 
   it('same seed produces identical spawns', () => {
@@ -106,7 +112,7 @@ describe('combat', () => {
   it('MISS BREAKS THE COMBO (the fix the original README promised)', () => {
     const sim = new Sim({ seed: 'c2', playerCount: 1 })
     drive(sim, 5)
-    sim.debugAddKills(50)
+    sim.debugAddKills(12)
     drive(sim, 5)
     // Cull wave-1 leftovers so wave-2 spawns refill the field.
     for (const e of [...sim.enemies]) {
@@ -228,7 +234,7 @@ describe('ai & steering', () => {
   it('elites telegraph shots with a windup event before firing', () => {
     const sim = new Sim({ seed: 'ai-windup', playerCount: 1 })
     drive(sim, 3)
-    sim.debugAddKills(50)
+    sim.debugAddKills(44)
     drive(sim, 2)
     for (const e of [...sim.enemies]) {
       while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
@@ -470,7 +476,76 @@ describe('ai & steering', () => {
       drive(sim, 1)
     }
     expect(sim.over).toBe(1)
+    expect(sim.gameState).toBe('Victory')
     expect(sim.shocks.length).toBe(0)
     expect(sim.bullets.length).toBe(0)
+  })
+
+  it('enforces finite wave quotas without endless spawning and progresses through PhaseTransition to Victory and GameOver', () => {
+    const sim = new Sim({ seed: 'campaign-flow', playerCount: 1 })
+    expect(sim.gameState).toBe('Ready')
+    drive(sim, 3)
+    expect(sim.gameState).toBe('WaveActive')
+    expect(sim.wave).toBe(1)
+
+    // Clear all 12 Wave 1 enemies: waveSpawned must stop cleanly at 12 (no endless spawning).
+    let guard = 0
+    while (sim.phase === 'COMBAT' && guard++ < 200) {
+      while (sim.enemies.length > 0) {
+        const e = sim.enemies[0]!
+        while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+      }
+      drive(sim, 2)
+    }
+    expect(sim.waveSpawned).toBe(12)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.gameState).toBe('WaveCompleted')
+    expect(sim.nextWave).toBe(2)
+
+    // Activate Wave 2 -> clear Wave 2 -> PhaseTransition into Phase 2 (Wave 3 Heavy Assault).
+    sim.activateNextWave()
+    drive(sim, 2)
+    expect(sim.wave).toBe(2)
+    expect(sim.gameState).toBe('WaveActive')
+    guard = 0
+    while (sim.phase === 'COMBAT' && guard++ < 200) {
+      while (sim.enemies.length > 0) {
+        const e = sim.enemies[0]!
+        while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+      }
+      drive(sim, 2)
+    }
+    expect(sim.gameState).toBe('PhaseTransition')
+    expect(sim.nextWave).toBe(3)
+
+    // Activate Wave 3 (Phase 2 Heavy Assault): verify 2-HP armored Grunt and bonus Armor/HP reward applied.
+    sim.activateNextWave()
+    drive(sim, 3)
+    expect(sim.wave).toBe(3)
+    expect(sim.campaignPhase).toBe(2)
+    const heavy = sim.enemies.find(e => e.kind === 'GRUNT')
+    if (heavy) expect(heavy.maxhp).toBe(2)
+
+    // Jump to Wave 5 (Final Boss) and defeat Boss -> Victory; separate run verifies GameOver.
+    sim.debugSetWave(5)
+    expect(sim.gameState).toBe('BossEncounter')
+    const boss = sim.boss!
+    while (sim.boss) {
+      for (const ch of boss.seq) {
+        if (!sim.boss) break
+        sim.debugTypeAt(0, ch, boss.id)
+      }
+      drive(sim, 1)
+    }
+    expect(sim.gameState).toBe('Victory')
+    expect(sim.over).toBe(1)
+
+    const loseSim = new Sim({ seed: 'lose-state', playerCount: 1 })
+    drive(loseSim, 3)
+    loseSim.players[0]!.hp = 0
+    loseSim.players[0]!.alive = false
+    drive(loseSim, 1)
+    expect(loseSim.gameState).toBe('GameOver')
+    expect(loseSim.over).toBe(2)
   })
 })

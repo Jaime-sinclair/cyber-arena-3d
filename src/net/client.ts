@@ -5,7 +5,7 @@
  * snapshots ~120ms behind live.
  */
 import { movePlayerBody } from '../core/sim'
-import { ARMOR_INITIAL, ARMOR_MAX, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, HP_MAX, INTERP_DELAY, OBSTACLES } from '../core/constants'
+import { ARMOR_INITIAL, ARMOR_MAX, CAMPAIGN_WAVES, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, COMBAT_ANCHOR_Z, COMBAT_FACING, HP_MAX, INTERP_DELAY, OBSTACLES, waveConfig } from '../core/constants'
 import type { Bubble, EnemyKind, InputState, PickupKind, SimEvent, Snapshot, ViewModel } from '../core/types'
 import { ENEMY_KIND_ORDER, emptyInput } from '../core/types'
 import type { Transport } from './transport'
@@ -237,12 +237,21 @@ export class NetClient {
 
     const nw = s1.nw ?? s1.w + 1
     const cp = s1.cp
+    const cfg = waveConfig(s1.w)
     return {
       time: s1.tm,
       wave: s1.w,
       kills: s1.k,
       over: s1.ov,
       phase: s1.ph ?? 'COMBAT',
+      gameState: s1.gs ?? (s1.ov === 1 ? 'Victory' : s1.ov === 2 ? 'GameOver' : cfg.boss ? 'BossEncounter' : 'WaveActive'),
+      campaignPhase: s1.cph ?? cfg.campaignPhase,
+      phaseName: cfg.phaseName,
+      waveTotal: s1.wt ?? cfg.quota,
+      waveRemaining: s1.wr ?? enemies.length,
+      totalWaves: CAMPAIGN_WAVES.length,
+      bossPhase: s1.bp ?? 1,
+      bossIntroT: s1.bi ?? 0,
       intermissionT: s1.pt ?? 0,
       nextWave: nw,
       checkpoint: s1.ph === 'INTERMISSION' || s1.ph === 'ACTIVATING'

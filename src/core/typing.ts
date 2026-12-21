@@ -146,8 +146,11 @@ export class CurriculumTracker {
     const begMastered = this.masteredInLevel('BEGINNER')
     const intMastered = this.masteredInLevel('INTERMEDIATE')
     const advMastered = this.masteredInLevel('ADVANCED')
-    if (wave >= 3) {
+    if (wave >= 4) {
       return intMastered >= this.cfg.promoteThreshold || advMastered >= 4 ? 'EXPERT' : 'ADVANCED'
+    }
+    if (wave === 3) {
+      return intMastered >= this.cfg.promoteThreshold ? 'ADVANCED' : 'INTERMEDIATE'
     }
     if (wave === 2) {
       return intMastered >= this.cfg.promoteThreshold ? 'ADVANCED' : 'INTERMEDIATE'
@@ -177,7 +180,7 @@ export class CurriculumTracker {
       if (st.reviewCooldown > 0) st.reviewCooldown--
     }
     const level = this.currentLevel(wave)
-    const stage = trainingStage(kills)
+    const stage: TrainingStage = wave >= 3 ? 3 : wave === 2 ? 2 : 1
     const targetLen = enemyWordLength(kind, stage)
     const activeFirst = new Set([...activeWords].map(w => w[0]))
 

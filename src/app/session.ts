@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import {
-  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS,
+  CAMPAIGN_WAVES, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS, waveConfig,
 } from '../core/constants'
 import { Sim } from '../core/sim'
 import { randomCode } from '../core/rng'
@@ -495,12 +495,22 @@ export class Session {
     }))
     const localSimPlayer = sim.players[this.localId]
     const acc = localSimPlayer ? accuracy(localSimPlayer.correct, localSimPlayer.wrong) : 100
+    const cfg = waveConfig(sim.wave)
     return {
       time: sim.runClock,
       wave: sim.wave,
       kills: sim.kills,
       over: sim.over,
       phase: sim.phase,
+      gameState: sim.gameState,
+      campaignPhase: sim.campaignPhase,
+      phaseName: cfg.phaseName,
+      waveTotal: cfg.quota,
+      waveRemaining: sim.remainingInWave(),
+      totalWaves: CAMPAIGN_WAVES.length,
+      bossPhase: sim.bossPhase,
+      bossIntroT: sim.bossIntroT,
+      mode: sim.mode,
       intermissionT: sim.intermissionT,
       intermissionMax: sim.intermissionMax,
       nextWave: sim.nextWave,
@@ -640,12 +650,18 @@ export class Session {
       case 'wave': {
         this.cfg.audio.sfx('wave')
         const p = vm?.players[0]
-        this.vfx.text(e.w === 2 ? 'WAVE 2: INDEX REACHES UNLOCKED' : 'WAVE UP', p?.x ?? 0, 9, p?.z ?? 0)
+        const cfg = waveConfig(e.w)
+        this.vfx.text(cfg.label, p?.x ?? 0, 9, p?.z ?? 0)
         break
       }
       case 'boss': {
         this.cfg.audio.sfx('boss')
         this.vfx.text('JUGGERNAUT INBOUND', 0, 14, -20)
+        break
+      }
+      case 'bossIntro': {
+        this.cfg.audio.sfx('boss')
+        this.vfx.addTrauma(0.45)
         break
       }
       case 'bossphase': {
@@ -671,7 +687,10 @@ export class Session {
           this.lockFeedbackId = -1
           this.manualCandidateId = -1
           this.cfg.audio.sfx('wave')
-          this.screens.toast('WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
+          const isPhaseShift = e.gameState === 'PhaseTransition'
+          this.screens.toast(isPhaseShift
+            ? `PHASE ${e.campaignPhase} NEXT (${e.phaseName ?? ''}) — RECOVERY UNLOCKED`
+            : 'WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
         } else if (e.phase === 'ACTIVATING') {
           this.held.clear()
           this.cfg.audio.sfx('checkpoint')
@@ -963,7 +982,7 @@ export class Session {
     const focus = vm.players[0] ?? { x: 0, z: 0, y: 0 }
     const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
     const bossPhase = vm.bossMax > 0 ? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3) : 1
-    this.world.setAtmosphere(vm.wave, bossActive, vm.phase, bossPhase)
+    this.world.setAtmosphere(vm.campaignPhase ?? vm.wave, bossActive, vm.phase, bossPhase)
     this.world.update(dt, focus.x, focus.z, this.renderer().camera.position)
     this.world.decayBoom(dt)
   }
