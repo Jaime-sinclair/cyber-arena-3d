@@ -646,8 +646,8 @@ export class World {
     })
   }
 
-  /** Smoothly transition lighting & atmospheric state across waves and boss encounters. */
-  setAtmosphere(wave: number, bossActive: boolean, phase: GamePhase = 'COMBAT', bossPhase = 1): void {
+  /** Smoothly transition lighting & atmospheric state across campaign phases and boss encounters. */
+  setAtmosphere(campaignPhase: number, bossActive: boolean, phase: GamePhase = 'COMBAT', bossPhase = 1): void {
     if (phase === 'INTERMISSION' || phase === 'ACTIVATING') {
       this.targetBg.setHex(0xc2bcad)
       this.targetFog.setHex(0xc6bfb0)
@@ -658,7 +658,7 @@ export class World {
       this.dustRate = 0.006
       this.floodHeadMat.emissiveIntensity = 0.3
       this.floodConeMat.opacity = 0.035
-    } else if (bossActive || wave >= 3) {
+    } else if (bossActive || campaignPhase >= 3) {
       const p3 = bossPhase >= 3
       this.targetBg.setHex(p3 ? 0x7b6a64 : 0x887b75)
       this.targetFog.setHex(p3 ? 0x82716b : 0x8d7f78)
@@ -669,7 +669,7 @@ export class World {
       this.dustRate = p3 ? 0.032 : 0.025
       this.floodHeadMat.emissiveIntensity = p3 ? 1.05 : 0.9
       this.floodConeMat.opacity = p3 ? 0.085 : 0.075
-    } else if (wave === 2) {
+    } else if (campaignPhase === 2) {
       this.targetBg.setHex(0xa89d8d)
       this.targetFog.setHex(0xad9f8c)
       this.targetSun.setHex(0xffbc78)

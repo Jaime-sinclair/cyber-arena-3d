@@ -91,17 +91,34 @@ html, body {
 .dash-bar { width: 96px; height: 6px; background: var(--bg-inset); border: 1px solid var(--line-soft); overflow: hidden }
 .dash-bar i { display: block; height: 100%; width: 100%; background: var(--hazard) }
 
-#hud .hud-tc { top: 14px; left: 50%; transform: translateX(-50%); text-align: center }
-#hud .hud-time { font-family: var(--font-data); font-weight: 600; font-size: 22px; color: var(--ink); display: block; font-variant-numeric: tabular-nums }
-#hud .hud-sub { font-size: 11px; color: var(--ink-muted); letter-spacing: .18em }
+#hud .hud-tc { top: 12px; left: 50%; transform: translateX(-50%); text-align: center; padding: 6px 14px }
+#hud .hud-phase { font-family: var(--font-cond); font-size: 10px; font-weight: 600; color: var(--accent); letter-spacing: .2em; display: block; text-transform: uppercase }
+#hud .hud-time { font-family: var(--font-data); font-weight: 600; font-size: 20px; line-height: 1.1; color: var(--ink); display: block; font-variant-numeric: tabular-nums }
+#hud .hud-sub { font-size: 11px; color: var(--ink-muted); letter-spacing: .16em; display: block }
+
+.phase-banner {
+  top: 138px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 20px; background: rgba(8, 14, 24, 0.92);
+  border: 1px solid var(--accent); pointer-events: none; z-index: 42;
+  white-space: nowrap;
+}
+.phase-banner.ok { border-color: var(--ok) }
+.phase-banner.boss { border-color: var(--danger-bright); box-shadow: 0 0 24px rgba(232, 74, 44, 0.25) }
+.phase-banner .pb-title { font-family: var(--font-stencil); font-size: 16px; letter-spacing: .2em; color: var(--ink) }
+.phase-banner.boss .pb-title { color: var(--danger-bright) }
+.phase-banner.ok .pb-title { color: var(--ok) }
+.phase-banner .pb-sub { font-family: var(--font-cond); font-size: 11px; letter-spacing: .14em; color: var(--ink-muted) }
 
 #hud .hud-tr { top: 14px; right: 14px; text-align: right }
 #hud .hud-score { font-family: var(--font-data); font-weight: 600; font-size: 24px; color: var(--ink); display: block; font-variant-numeric: tabular-nums }
 
 /* boss (Juggernaut) — hazard tape edge, danger fill */
-.boss-bar { top: 92px; left: 50%; transform: translateX(-50%); width: min(520px, 60vw); text-align: center; padding-top: 14px }
+.boss-bar { top: 92px; left: 50%; transform: translateX(-50%); width: min(520px, 60vw); text-align: center; padding-top: 12px }
 .boss-bar::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 5px; background: var(--tape) }
-.boss-bar .boss-title { letter-spacing: .24em; color: var(--danger-bright); font-family: var(--font-stencil); font-weight: 700 }
+.boss-bar .boss-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px }
+.boss-bar .boss-title { letter-spacing: .22em; color: var(--danger-bright); font-family: var(--font-stencil); font-weight: 700; font-size: 13px }
+.boss-bar .boss-hp { font-family: var(--font-data); font-size: 12px; color: var(--ink); font-weight: 600 }
 .boss-bar .bar { height: 12px; background: var(--bg-inset); border: 1px solid var(--danger); margin-top: 6px; overflow: hidden }
 .boss-bar .bar i { display: block; height: 100%; width: 100%; background: var(--danger); transition: width .25s var(--ease) }
 
@@ -426,6 +443,7 @@ html, body {
 .go-box.win::before { background: var(--ok) }
 .go-box h1 { font-family: var(--font-stencil); font-weight: 900; letter-spacing: .14em; font-size: 30px; color: var(--danger-bright); margin-bottom: 10px }
 .go-box.win h1 { color: var(--ok) }
+.go-sub { font-family: var(--font-cond); font-size: 12px; letter-spacing: .18em; color: var(--ink-muted); margin-bottom: 6px; text-transform: uppercase }
 .go-rank { color: var(--hazard); font-family: var(--font-stencil); font-weight: 700; letter-spacing: .18em; margin-bottom: 14px }
 .go-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; text-align: left; margin: 14px 0; font-size: 13px; color: var(--ink-muted); font-family: var(--font-cond); letter-spacing: .06em }
 .go-stats b { color: var(--ink); float: right; font-family: var(--font-data); font-weight: 600; font-variant-numeric: tabular-nums }
@@ -435,7 +453,7 @@ html, body {
 #pause.show { display: flex }
 
 /* ---------- toasts — placard + square status marker ---------- */
-#toasts { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 70; display: flex; flex-direction: column; gap: 8px; pointer-events: none; width: min(480px, 90vw) }
+#toasts { position: absolute; bottom: 54px; left: 14px; z-index: 70; display: flex; flex-direction: column; gap: 8px; pointer-events: none; width: min(380px, 44vw) }
 .toast {
   background: var(--bg); border: 1px solid var(--line);
   padding: 10px 14px; font: 500 12px var(--font-cond); letter-spacing: .12em; color: var(--ink);

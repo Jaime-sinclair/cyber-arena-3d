@@ -651,6 +651,7 @@ export class Session {
         this.cfg.audio.sfx('wave')
         const p = vm?.players[0]
         const cfg = waveConfig(e.w)
+        this.hud.announce(`PHASE ${cfg.campaignPhase} · ${cfg.phaseName}`, cfg.label)
         this.vfx.text(cfg.label, p?.x ?? 0, 9, p?.z ?? 0)
         break
       }
@@ -661,6 +662,7 @@ export class Session {
       }
       case 'bossIntro': {
         this.cfg.audio.sfx('boss')
+        this.hud.announce('PHASE 3 · FINAL BOSS ENCOUNTER', 'JUGGERNAUT OVERLORD INBOUND', 'boss')
         this.vfx.addTrauma(0.45)
         break
       }
@@ -688,6 +690,14 @@ export class Session {
           this.manualCandidateId = -1
           this.cfg.audio.sfx('wave')
           const isPhaseShift = e.gameState === 'PhaseTransition'
+          const bonusParts: string[] = []
+          if ((e.bonusArmor ?? 0) > 0) bonusParts.push(`+${e.bonusArmor} ARMOR`)
+          if ((e.bonusHp ?? 0) > 0) bonusParts.push(`+${e.bonusHp} HP`)
+          if ((e.bonusScore ?? 0) > 0) bonusParts.push(`+${e.bonusScore} PTS`)
+          const sub = isPhaseShift
+            ? `INCOMING PHASE ${e.campaignPhase}: ${e.phaseName ?? ''}${bonusParts.length ? ` · ${bonusParts.join(' ')}` : ''}`
+            : `WAVE ${e.nextWave - 1} CLEARED${bonusParts.length ? ` · ${bonusParts.join(' ')}` : ''}`
+          this.hud.announce(isPhaseShift ? 'PHASE TRANSITION' : `WAVE ${e.nextWave - 1} COMPLETE`, sub, 'ok')
           this.screens.toast(isPhaseShift
             ? `PHASE ${e.campaignPhase} NEXT (${e.phaseName ?? ''}) — RECOVERY UNLOCKED`
             : 'WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
@@ -747,10 +757,10 @@ export class Session {
     this.overHandled = true
     this.cfg.audio.sfx(win ? 'win' : 'lose')
     this.cfg.audio.setIntensity(0)
-    const vm = this.lastVM
-    if (!vm) return
     window.setTimeout(() => {
-      if (!this.running) return
+      if (!this.running || !this.overHandled) return
+      const over: 1 | 2 = win ? 1 : 2
+      const vm = this.lastVM ? { ...this.lastVM, over } : this.buildVM()
       this.gameOverShown = true
       const playersForStats = this.statsPlayers()
       this.screens.showGameOver(vm, playersForStats, performance.now() - this.startedAt, this.cfg.mode.toUpperCase(), this.cfg.seed, {
