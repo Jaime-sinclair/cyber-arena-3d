@@ -162,6 +162,43 @@ const BONE_MAP: Record<string, string> = {
   footR: `${M}RightFoot`,
 }
 
+interface WeaponSpec {
+  /** Barrel muzzle direction in template space. */
+  forward: [number, number, number]
+  /** Weapon top/sights up direction in template space. */
+  up: [number, number, number]
+  /** Right-hand grip coordinate normalized inside the gun's bbox [0..1]^3. */
+  gripFrac: [number, number, number]
+  /** Muzzle tip coordinate normalized inside the gun's bbox [0..1]^3. */
+  muzzleFrac: [number, number, number]
+  /** Long gun supported by LeftHand during two-handed rifle run. */
+  twoHanded: boolean
+}
+
+const WEAPON_SPECS: Partial<Record<TemplateKey, WeaponSpec>> = {
+  gunRifle: {
+    forward: [0, 0, 1],
+    up: [0, 1, 0],
+    gripFrac: [0.5, 0.56, 0.26],
+    muzzleFrac: [0.5, 0.8, 1],
+    twoHanded: true,
+  },
+  gunSmg: {
+    forward: [-1, 0, 0],
+    up: [0, 1, 0],
+    gripFrac: [0.72, 0.47, 0.68],
+    muzzleFrac: [0, 0.8, 0.68],
+    twoHanded: true,
+  },
+  gunPistol: {
+    forward: [-1, 0, 0],
+    up: [0, 1, 0],
+    gripFrac: [0.75, 0.3, 0.5],
+    muzzleFrac: [0, 0.88, 0.5],
+    twoHanded: false,
+  },
+}
+
 const SECONDARY_RE = /skirt|cloth|rope|chain|armour|armor|horn/i
 const FINGER_RE = /Hand(Thumb|Index|Middle|Ring|Pinky)\d/
 
@@ -196,8 +233,12 @@ interface JiggleBone {
 
 const _q1 = new THREE.Quaternion()
 const _q2 = new THREE.Quaternion()
+const _q3 = new THREE.Quaternion()
 const _v1 = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
+const _v3 = new THREE.Vector3()
+const _v4 = new THREE.Vector3()
+const _m1 = new THREE.Matrix4()
 const _xAxis = new THREE.Vector3(1, 0, 0)
 const _zAxis = new THREE.Vector3(0, 0, 1)
 
@@ -220,6 +261,8 @@ export class GlbActor implements ActorView {
   private hipsRestY = 0
   private muzzleFlash: THREE.Mesh | null = null
   private gunMount: THREE.Group | null = null
+  private readonly gunMountBaseQ = new THREE.Quaternion()
+  private gunTwoHanded = false
   private aimArmQ = new THREE.Quaternion()
   private aimForeQ = new THREE.Quaternion()
   private aimArmLQ = new THREE.Quaternion()
@@ -440,54 +483,77 @@ export class GlbActor implements ActorView {
 
     // --- measure the weapon in template/world space ---
     const size = box.getSize(new THREE.Vector3())
-    const axes = ['x', 'y', 'z'] as const
-    const ai = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2
-    const longAxis = axes[ai]!
-    const longSize = Math.max(1e-6, size[longAxis])
-    const BANDS = 24
-    const perp = new Float32Array(BANDS) // mean perpendicular radius per band
-    const counts = new Float32Array(BANDS)
-    const cx = (box.min.x + box.max.x) / 2
-    const cy = (box.min.y + box.max.y) / 2
-    const cz = (box.min.z + box.max.z) / 2
-    tpl.scene.traverse(o => {
-      const mesh = o as THREE.Mesh
-      if (!mesh.isMesh || !keepSet.has(mesh)) return
-      const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
-      for (let i = 0; i < pos.count; i++) {
-        _v1.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
-        const along = _v1[longAxis]
-        const band = Math.min(BANDS - 1, Math.max(0, Math.floor(((along - box.min[longAxis]) / longSize) * BANDS)))
-        // Perpendicular distance from the long axis.
-        perp[band] += longAxis === 'x' ? Math.hypot(_v1.y - cy, _v1.z - cz)
-          : longAxis === 'y' ? Math.hypot(_v1.x - cx, _v1.z - cz)
-            : Math.hypot(_v1.x - cx, _v1.y - cy)
-        counts[band]++
+    const spec = WEAPON_SPECS[key]
+    let longSize: number
+    let gripPt: THREE.Vector3
+    let muzzlePt: THREE.Vector3
+    let q: THREE.Quaternion
+
+    if (spec) {
+      const fwd = new THREE.Vector3(...spec.forward).normalize()
+      const up = new THREE.Vector3(...spec.up).normalize()
+      const right = new THREE.Vector3().crossVectors(up, fwd).normalize()
+      const orthoUp = new THREE.Vector3().crossVectors(fwd, right).normalize()
+      q = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(right, orthoUp, fwd).transpose(),
+      )
+      longSize = Math.max(1e-6, Math.abs(fwd.x * size.x) + Math.abs(fwd.y * size.y) + Math.abs(fwd.z * size.z))
+      gripPt = new THREE.Vector3(
+        THREE.MathUtils.lerp(box.min.x, box.max.x, spec.gripFrac[0]),
+        THREE.MathUtils.lerp(box.min.y, box.max.y, spec.gripFrac[1]),
+        THREE.MathUtils.lerp(box.min.z, box.max.z, spec.gripFrac[2]),
+      )
+      muzzlePt = new THREE.Vector3(
+        THREE.MathUtils.lerp(box.min.x, box.max.x, spec.muzzleFrac[0]),
+        THREE.MathUtils.lerp(box.min.y, box.max.y, spec.muzzleFrac[1]),
+        THREE.MathUtils.lerp(box.min.z, box.max.z, spec.muzzleFrac[2]),
+      )
+      this.gunTwoHanded = spec.twoHanded
+    } else {
+      const axes = ['x', 'y', 'z'] as const
+      const ai = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2
+      const longAxis = axes[ai]!
+      longSize = Math.max(1e-6, size[longAxis])
+      const BANDS = 24
+      const perp = new Float32Array(BANDS)
+      const counts = new Float32Array(BANDS)
+      const cx = (box.min.x + box.max.x) / 2
+      const cy = (box.min.y + box.max.y) / 2
+      const cz = (box.min.z + box.max.z) / 2
+      tpl.scene.traverse(o => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh || !keepSet.has(mesh)) return
+        const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+        for (let i = 0; i < pos.count; i++) {
+          _v1.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+          const along = _v1[longAxis]
+          const band = Math.min(BANDS - 1, Math.max(0, Math.floor(((along - box.min[longAxis]) / longSize) * BANDS)))
+          perp[band] += longAxis === 'x' ? Math.hypot(_v1.y - cy, _v1.z - cz)
+            : longAxis === 'y' ? Math.hypot(_v1.x - cx, _v1.z - cz)
+              : Math.hypot(_v1.x - cx, _v1.y - cy)
+          counts[band]++
+        }
+      })
+      for (let i = 0; i < BANDS; i++) perp[i] = counts[i] > 0 ? perp[i]! / counts[i]! : 0
+
+      const negT = (perp[0]! + perp[1]! + perp[2]!) / 3
+      const posT = (perp[BANDS - 1]! + perp[BANDS - 2]! + perp[BANDS - 3]!) / 3
+      const muzzlePositive = posT <= negT
+      let gripBand = 0
+      let best = -1
+      for (let i = 0; i < BANDS; i++) {
+        if (perp[i]! > best) { best = perp[i]!; gripBand = i }
       }
-    })
-    for (let i = 0; i < BANDS; i++) perp[i] = counts[i] > 0 ? perp[i]! / counts[i]! : 0
+      gripPt = new THREE.Vector3(cx, cy, cz)
+      gripPt[longAxis] = box.min[longAxis] + ((gripBand + 0.5) / BANDS) * longSize
+      muzzlePt = new THREE.Vector3(cx, cy, cz)
+      muzzlePt[longAxis] = muzzlePositive ? box.max[longAxis] : box.min[longAxis]
 
-    // Muzzle = the thinner end (average of 3 bands at each extreme).
-    const negT = (perp[0]! + perp[1]! + perp[2]!) / 3
-    const posT = (perp[BANDS - 1]! + perp[BANDS - 2]! + perp[BANDS - 3]!) / 3
-    const muzzlePositive = posT <= negT
-    // Grip = thickest populated band.
-    let gripBand = 0
-    let best = -1
-    for (let i = 0; i < BANDS; i++) {
-      if (perp[i]! > best) { best = perp[i]!; gripBand = i }
+      const dir = new THREE.Vector3(longAxis === 'x' ? 1 : 0, longAxis === 'y' ? 1 : 0, longAxis === 'z' ? 1 : 0)
+      if (!muzzlePositive) dir.negate()
+      q = new THREE.Quaternion().setFromUnitVectors(dir, _zAxis)
+      this.gunTwoHanded = true
     }
-
-    // Points on the long axis: grip center and muzzle tip (template space).
-    const gripPt = new THREE.Vector3(cx, cy, cz)
-    gripPt[longAxis] = box.min[longAxis] + ((gripBand + 0.5) / BANDS) * longSize
-    const muzzlePt = new THREE.Vector3(cx, cy, cz)
-    muzzlePt[longAxis] = muzzlePositive ? box.max[longAxis] : box.min[longAxis]
-
-    // --- orient: long axis (toward muzzle) → +Z ---
-    const dir = new THREE.Vector3(longAxis === 'x' ? 1 : 0, longAxis === 'y' ? 1 : 0, longAxis === 'z' ? 1 : 0)
-    if (!muzzlePositive) dir.negate()
-    const q = new THREE.Quaternion().setFromUnitVectors(dir, _zAxis)
 
     // --- scale: weapon length as a fraction of the character's height ---
     const gs = (lenFrac * this.charH) / longSize
@@ -521,7 +587,8 @@ export class GlbActor implements ActorView {
       const saved = applyClipFrame0(this.inner, rifleAimClip)
       this.root.updateMatrixWorld(true)
       const handQ = this.j.handR.bone.getWorldQuaternion(_q1)
-      this.gunMount.quaternion.copy(handQ.invert())
+      this.gunMountBaseQ.copy(handQ).invert()
+      this.gunMount.quaternion.copy(this.gunMountBaseQ)
       this.j.handR.bone.add(this.gunMount)
       for (const [bone, qSaved] of saved) bone.quaternion.copy(qSaved)
     } else {
@@ -529,7 +596,8 @@ export class GlbActor implements ActorView {
       foreR.bone.quaternion.copy(aim.fore)
       this.root.updateMatrixWorld(true)
       const handQ = this.j.handR.bone.getWorldQuaternion(_q1)
-      this.gunMount.quaternion.copy(handQ.invert())
+      this.gunMountBaseQ.copy(handQ).invert()
+      this.gunMount.quaternion.copy(this.gunMountBaseQ)
       this.j.handR.bone.add(this.gunMount)
       // Restore the relaxed stance (computeAimPose also saved the aim quats).
       armR.bone.quaternion.copy(armR.restQ)
@@ -658,6 +726,7 @@ export class GlbActor implements ActorView {
     this.recoverW = 0
     this.root.rotation.x = 0
     this.root.scale.setScalar(0.25)
+    this.gunMount?.quaternion.copy(this.gunMountBaseQ)
     for (const ctl of Object.values(this.j)) {
       if (!ctl) continue
       ctl.bone.quaternion.copy(ctl.restQ)
@@ -881,6 +950,7 @@ export class GlbActor implements ActorView {
         const ease = fall * fall * (3 - 2 * fall)
         hips.bone.position.y = this.hipsRestY * (1 - 0.83 * ease)
       }
+      this.gunMount?.quaternion.copy(this.gunMountBaseQ)
       if (!deathAct) {
         const q = Math.min(1, this.deadT / 0.85) ** 2
         this.root.rotation.x += (-1.42 * q - this.root.rotation.x) * (1 - Math.exp(-dt * 9))
@@ -932,10 +1002,34 @@ export class GlbActor implements ActorView {
       hips.bone.position.y = this.hipsRestY * (1 - this.staggerW * 0.06)
     }
 
-    // Subtle live gameplay layers: recoil, telegraph windup/recover, turning bank, jump tuck.
+    // Subtle live gameplay layers: two-handed run hand tracking, recoil, telegraph windup/recover, turning bank, jump tuck.
     const strafeRoll = this.strafeW * 0.1 + this.turnW * 0.09
-    const needExtra = Math.abs(strafeRoll) > 0.005 || (hasGun && rec > 0.01) || this.windupW > 0.02 || this.recoverW > 0.02 || st.air
+    const twoHandRunW = this.gunMount && this.gunTwoHanded && this.j.handR && this.j.handL ? wMove * locoScale : 0
+    const needExtra = twoHandRunW > 0.01 || Math.abs(strafeRoll) > 0.005 || (hasGun && rec > 0.01) || this.windupW > 0.02 || this.recoverW > 0.02 || st.air
     if (needExtra) this.root.updateMatrixWorld(true)
+
+    if (this.gunMount) {
+      if (twoHandRunW > 0.01 && this.j.handR && this.j.handL) {
+        this.j.handR.bone.getWorldPosition(_v1)
+        this.j.handL.bone.getWorldPosition(_v2)
+        _v3.copy(_v2).sub(_v1)
+        if (_v3.lengthSq() > 1e-4) {
+          _v3.normalize()
+          this.root.getWorldQuaternion(_q3)
+          _v4.set(0, 1, 0).applyQuaternion(_q3)
+          _v1.crossVectors(_v4, _v3).normalize()
+          _v2.crossVectors(_v3, _v1).normalize()
+          _q1.setFromRotationMatrix(_m1.makeBasis(_v1, _v2, _v3))
+          this.j.handR.bone.getWorldQuaternion(_q2)
+          _q3.copy(_q2).invert().multiply(_q1)
+          this.gunMount.quaternion.copy(this.gunMountBaseQ).slerp(_q3, twoHandRunW)
+        } else {
+          this.gunMount.quaternion.copy(this.gunMountBaseQ)
+        }
+      } else {
+        this.gunMount.quaternion.copy(this.gunMountBaseQ)
+      }
+    }
 
     if (Math.abs(strafeRoll) > 0.005) {
       this.addPoseOffset(this.j.spine, 0, strafeRoll * 0.5)
