@@ -52,17 +52,17 @@ describe('waves', () => {
     }
   })
 
-  it('phase 2 (wave 4) is elite-heavy, phase 1 (wave 1) runner/standard-heavy (pickKind distribution)', () => {
+  it('assigns dedicated single-type waves 1-3 and balanced 4-type hybrid in wave 4', () => {
     const rng = new RNG('mix')
+    expect(Array.from({ length: 100 }, () => pickKind(1, rng)).every(k => k === 'RUNNER')).toBe(true)
+    expect(Array.from({ length: 100 }, () => pickKind(2, rng)).every(k => k === 'GRUNT')).toBe(true)
+    expect(Array.from({ length: 100 }, () => pickKind(3, rng)).every(k => k === 'FLANKER')).toBe(true)
     const wave4 = Array.from({ length: 2000 }, () => pickKind(4, rng))
-    const elites = wave4.filter(k => k === 'ELITE').length
-    expect(elites).toBeGreaterThan(1100)
-    expect(elites).toBeLessThan(1500)
-    const rng2 = new RNG('mix2')
-    const wave1 = Array.from({ length: 2000 }, () => pickKind(1, rng2))
-    const runners = wave1.filter(k => k === 'RUNNER').length
-    expect(runners).toBeGreaterThan(750)
-    expect(runners).toBeLessThan(1050)
+    for (const kind of ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE'] as const) {
+      const count = wave4.filter(k => k === kind).length
+      expect(count).toBeGreaterThan(400)
+      expect(count).toBeLessThan(600)
+    }
   })
 
   it('clears the field and summons the final boss in phase 3 (wave 5)', () => {
@@ -488,15 +488,24 @@ describe('ai & steering', () => {
     expect(sim.gameState).toBe('WaveActive')
     expect(sim.wave).toBe(1)
 
-    // Clear all 12 Wave 1 enemies: waveSpawned must stop cleanly at 12 (no endless spawning).
-    let guard = 0
-    while (sim.phase === 'COMBAT' && guard++ < 200) {
-      while (sim.enemies.length > 0) {
-        const e = sim.enemies[0]!
-        while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
+    const clearCombatWave = (s: Sim): Set<string> => {
+      const seenKinds = new Set<string>()
+      let g = 0
+      while (s.phase === 'COMBAT' && g++ < 200) {
+        for (const e of s.enemies) seenKinds.add(e.kind)
+        while (s.enemies.length > 0) {
+          const e = s.enemies[0]!
+          seenKinds.add(e.kind)
+          while (s.enemies.includes(e)) s.debugTypeAt(0, e.seq[e.ti]!, e.id)
+        }
+        drive(s, 2)
       }
-      drive(sim, 2)
+      return seenKinds
     }
+
+    // Clear all 12 Wave 1 enemies: RUNNER only.
+    const w1Kinds = clearCombatWave(sim)
+    expect([...w1Kinds]).toEqual(['RUNNER'])
     expect(sim.waveSpawned).toBe(12)
     expect(sim.phase).toBe('INTERMISSION')
     expect(sim.gameState).toBe('WaveCompleted')
@@ -512,30 +521,35 @@ describe('ai & steering', () => {
       drive(s, 75)
     }
 
-    // Activate Wave 2 -> clear Wave 2 -> PhaseTransition into Phase 2 (Wave 3 Heavy Assault).
+    // Activate Wave 2 -> GRUNT only -> clear Wave 2 -> PhaseTransition into Phase 2 (Wave 3 Heavy Assault).
     completeCheckpoint(sim, 2)
     expect(sim.wave).toBe(2)
     expect(sim.gameState).toBe('WaveActive')
-    guard = 0
-    while (sim.phase === 'COMBAT' && guard++ < 200) {
-      while (sim.enemies.length > 0) {
-        const e = sim.enemies[0]!
-        while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
-      }
-      drive(sim, 2)
-    }
+    const w2Kinds = clearCombatWave(sim)
+    expect([...w2Kinds]).toEqual(['GRUNT'])
     expect(sim.gameState).toBe('PhaseTransition')
     expect(sim.nextWave).toBe(3)
 
-    // Activate Wave 3 (Phase 2 Heavy Assault) via checkpoint typing.
+    // Activate Wave 3 (Phase 2) -> FLANKER only -> complete -> Wave 4.
     completeCheckpoint(sim, 3)
     expect(sim.wave).toBe(3)
     expect(sim.campaignPhase).toBe(2)
-    const heavy = sim.enemies.find(e => e.kind === 'GRUNT')
-    if (heavy) expect(heavy.maxhp).toBe(2)
+    const w3Kinds = clearCombatWave(sim)
+    expect([...w3Kinds]).toEqual(['FLANKER'])
+    expect(sim.nextWave).toBe(4)
 
-    // Jump to Wave 5 (Final Boss) and defeat Boss -> Victory; separate run verifies GameOver.
-    sim.debugSetWave(5)
+    // Activate Wave 4 (Phase 2) -> Hybrid (RUNNER + GRUNT(2HP) + FLANKER + ELITE) -> Wave 5.
+    completeCheckpoint(sim, 4)
+    expect(sim.wave).toBe(4)
+    const heavy = sim.enemies.find(e => e.kind === 'GRUNT')
+    expect(heavy?.maxhp).toBe(2)
+    const w4Kinds = clearCombatWave(sim)
+    for (const k of ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE']) expect(w4Kinds.has(k)).toBe(true)
+    expect(sim.nextWave).toBe(5)
+
+    // Activate Wave 5 (Final Boss) via checkpoint and defeat Boss -> Victory; separate run verifies GameOver.
+    completeCheckpoint(sim, 5)
+    expect(sim.wave).toBe(5)
     expect(sim.gameState).toBe('BossEncounter')
     const boss = sim.boss!
     while (sim.boss) {

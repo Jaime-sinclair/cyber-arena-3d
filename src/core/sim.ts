@@ -178,13 +178,17 @@ export interface SimOptions {
 }
 
 /** Picks the enemy mix for a wave. Exported pure for unit testing. */
+const HYBRID_KINDS: readonly EnemyKind[] = ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE']
+
 export function pickKind(wave: number, rng: RNG): EnemyKind {
   const r = rng.next()
-  if (wave === 1) return r < 0.45 ? 'RUNNER' : r < 0.65 ? 'FLANKER' : 'GRUNT'
-  if (wave === 2) return r < 0.35 ? 'RUNNER' : r < 0.70 ? 'FLANKER' : 'GRUNT'
-  if (wave === 3) return r < 0.45 ? 'ELITE' : r < 0.80 ? 'GRUNT' : 'FLANKER'
-  if (wave === 4) return r < 0.65 ? 'ELITE' : r < 0.85 ? 'FLANKER' : 'GRUNT'
-  return r < 0.50 ? 'GRUNT' : r < 0.75 ? 'FLANKER' : 'RUNNER'
+  if (wave === 1) return 'RUNNER'
+  if (wave === 2) return 'GRUNT'
+  if (wave === 3) return 'FLANKER'
+  if (wave === 4) {
+    return r < 0.25 ? 'RUNNER' : r < 0.50 ? 'GRUNT' : r < 0.75 ? 'FLANKER' : 'ELITE'
+  }
+  return r < 0.35 ? 'ELITE' : r < 0.60 ? 'FLANKER' : r < 0.80 ? 'GRUNT' : 'RUNNER'
 }
 
 /** Live enemy cap per wave — bounded concurrency per phase. */
@@ -914,7 +918,10 @@ export class Sim {
     const alive = this.aliveCenter()
     while (this.enemies.length < cap) {
       if (this.mode === 'campaign' && this.waveSpawned >= cfg.quota) break
-      this.spawnEnemy(pickKind(this.wave, this.rng), alive.x, alive.z)
+      const nextKind = this.wave === 4 && this.waveSpawned < HYBRID_KINDS.length
+        ? HYBRID_KINDS[this.waveSpawned]!
+        : pickKind(this.wave, this.rng)
+      this.spawnEnemy(nextKind, alive.x, alive.z)
     }
   }
 
