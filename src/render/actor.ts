@@ -320,7 +320,8 @@ export class Actor implements ActorView {
     this.recoverW += (((st.recover ?? 0) * (alive ? 1 : 0)) - this.recoverW) * (1 - Math.exp(-dt * 12))
 
     const moving = this.moveW > 0.02
-    if (moving) this.phase += dt * Math.max(2, (st.speed || 10) * Math.max(0.35, this.moveW))
+    const charScale = this.palette.scale ?? 1
+    if (moving) this.phase += dt * Math.max(0.8, (st.speed / Math.max(0.5, charScale)) * Math.max(0.35, this.moveW))
     const s = Math.sin(this.phase)
     if (alive && !st.air && this.moveW > 0.35 && ((this.prevSin <= 0 && s > 0) || (this.prevSin >= 0 && s < 0))) {
       st.onStep?.()
@@ -356,8 +357,8 @@ export class Actor implements ActorView {
 
     const hurt = Math.max(this.staggerW * 0.85, this.hurtT > 0 ? Math.sin((this.hurtT / 0.4) * Math.PI) : 0)
     const w = this.moveW
-    // Scale stride amplitude with normalized speed to eliminate foot-sliding when creeping.
-    const stride = w * Math.min(1.15, Math.max(0.32, (st.speed || 12) / 12))
+    // Scale stride amplitude with normalized speed and character scale to eliminate foot-sliding when creeping.
+    const stride = w * Math.min(1.15, Math.max(0.24, (st.speed || 0) / (12 * charScale)))
     const idleStance = (1 - w) * this.aimW * 0.16
     const lean = 0.16 * w - hurt * 0.5 - rec * 0.1 - this.windupW * 0.18 + this.recoverW * 0.14 + idleStance * 0.35
     const strafeRoll = this.strafeW * 0.14 + this.turnW * 0.12

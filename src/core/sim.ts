@@ -14,17 +14,18 @@ import { RNG } from './rng'
 import { blastImpulse, stepProps, wakeProp, PROP_MASS } from './physics'
 import {
   ACTIVATING_DURATION, ARENA, ARMOR_INITIAL, ARMOR_MAX, ARMOR_PICKUP_AMOUNT, BULLET_LIFE,
-  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z,
+  CAMPAIGN_WAVES, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z,
   COMBAT_ANCHOR_Z, COMBAT_FACING, COMBO_SCORE_CAP, COMBO_SCORE_PER, COMBO_SPEED_MAX, COMBO_SPEED_PER,
   COMBO_WINDOW, DASH_CD, DASH_INV, DASH_MULT, DASH_TIME, GRAVITY, HEALTH_PICKUP_AMOUNT, HIT_DAMAGE, HP_MAX,
   INTERMISSION_DURATION, INV_TIME, JUMP_VY,
   KEYS, KINDS, OBSTACLES, PICKUP_LIFE, PLAYER_ACCEL, PLAYER_AIR_ACCEL, PLAYER_KNOCK_DECAY,
   PLAYER_PUSH_FORCE, PLAYER_RADIUS, PLAYER_SPEED, LAND_BOUNCE,
-  THREAT_BASE, THREAT_GAIN, THREAT_KILLS, THREAT_MAX, WAVE2_KILLS, WAVE3_KILLS,
+  THREAT_BASE, THREAT_GAIN, THREAT_KILLS, THREAT_MAX,
   BARREL_R, BLAST_KILL_RADIUS, BLAST_LAUNCH, BLAST_POWER, BLAST_RADIUS,
   CHAIN_DELAY_MIN, CHAIN_DELAY_RAND, CRATE_R, KILL_FUSE_RADIUS,
   MORTAR_CD, MORTAR_KILL_RADIUS, MORTAR_LAUNCH, MORTAR_POWER, MORTAR_RADIUS, MORTAR_VY,
-  type EnemyKind, type GamePhase, type Obstacle, type PickupKind,
+  waveConfig, type CampaignMode, type CampaignPhase, type EnemyKind, type GamePhase, type GameState,
+  type Obstacle, type PickupKind,
 } from './constants'
 import type {
   Bubble, Bullet, Enemy, InputState, KeyResult, Pickup, PlayerState, PhysProp, Shock, SimEvent, Snapshot, Mortar,
@@ -173,26 +174,33 @@ export interface SimOptions {
   seed: string
   playerCount: 1 | 2
   names?: [string, string]
+  mode?: CampaignMode
 }
 
 /** Picks the enemy mix for a wave. Exported pure for unit testing. */
+const HYBRID_KINDS: readonly EnemyKind[] = ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE']
+
 export function pickKind(wave: number, rng: RNG): EnemyKind {
   const r = rng.next()
-  if (wave === 1) return r < 0.35 ? 'RUNNER' : r < 0.60 ? 'FLANKER' : 'GRUNT'
-  if (wave === 2) return r < 0.65 ? 'ELITE' : r < 0.85 ? 'FLANKER' : 'RUNNER'
-  return r < 0.50 ? 'GRUNT' : r < 0.75 ? 'FLANKER' : 'RUNNER'
+  if (wave === 1) return 'RUNNER'
+  if (wave === 2) return 'GRUNT'
+  if (wave === 3) return 'FLANKER'
+  if (wave === 4) {
+    return r < 0.25 ? 'RUNNER' : r < 0.50 ? 'GRUNT' : r < 0.75 ? 'FLANKER' : 'ELITE'
+  }
+  return r < 0.35 ? 'ELITE' : r < 0.60 ? 'FLANKER' : r < 0.80 ? 'GRUNT' : 'RUNNER'
 }
 
-/** Live enemy cap per wave — ramps with kills like the original game. */
-export function enemyCap(wave: number, kills: number): number {
-  if (wave === 1) return Math.min(14, 6 + Math.floor(kills / 4))
-  if (wave === 2) return Math.min(9, 5 + Math.floor(Math.max(0, kills - 50) / 8))
-  return 4
+/** Live enemy cap per wave — bounded concurrency per phase. */
+export function enemyCap(wave: number, waveKills = 0): number {
+  const cfg = waveConfig(wave)
+  return Math.min(cfg.maxConcurrent, Math.max(4, cfg.maxConcurrent - 2 + Math.floor(waveKills / 6)))
 }
 
 export class Sim {
   readonly rng: RNG
   readonly seed: string
+  readonly mode: CampaignMode
   players: PlayerState[]
   enemies: Enemy[] = []
   bullets: Bullet[] = []
@@ -208,12 +216,19 @@ export class Sim {
   time = 0
   runClock = 0
   wave = 1
+  campaignPhase: CampaignPhase = 1
+  gameState: GameState = 'Ready'
+  waveSpawned = 0
+  waveCleared = 0
+  private waveStartT = 0
+  bossIntroT = 0
   phase: GamePhase = 'COMBAT'
   intermissionT = 0
   intermissionMax = INTERMISSION_DURATION
   nextWave = 2
   pendingWave: number | null = null
   activationProgress = 0
+  private checkpointVerified = false
   private activatingT = 0
   private readonly returnStarts = new Map<number, { x: number; z: number; ang: number }>()
   kills = 0
@@ -232,13 +247,24 @@ export class Sim {
 
   constructor(opts: SimOptions) {
     this.seed = opts.seed
+    this.mode = opts.mode ?? 'campaign'
     this.rng = new RNG(opts.seed)
     const names = opts.names ?? ['PLAYER 1', 'PLAYER 2']
     this.players = [makePlayer(0, names[0], opts.playerCount)]
     if (opts.playerCount === 2) this.players.push(makePlayer(1, names[1], opts.playerCount))
-    this.rollBubbles()
+    this.bubbles = []
     this.rollProps()
-    // Initial spawn wave happens on first step.
+    // Wave 1 starts cleanly on first step (Ready -> WaveStarting -> WaveActive).
+  }
+
+  /** Remaining enemies to clear in the active wave (including unspawned wave quota). */
+  remainingInWave(): number {
+    if (this.over !== 0) return 0
+    if (this.phase === 'INTERMISSION' || this.phase === 'ACTIVATING') return 0
+    const cfg = waveConfig(this.wave)
+    if (cfg.boss) return this.enemies.length
+    if (this.mode === 'endless') return this.enemies.length
+    return Math.max(0, Math.max(0, cfg.quota - this.waveSpawned) + this.enemies.length)
   }
 
   /**
@@ -300,23 +326,6 @@ export class Sim {
     scatter('CRATE', false)
     scatter('CRATE', false)
     scatter('CRATE', false)
-  }
-
-  private rollBubbles(): void {
-    this.bubbles = []
-    const n = 2 + this.rng.int(2)
-    for (let i = 0; i < n; i++) {
-      let x: number
-      let z: number
-      let tries = 0
-      const r = this.rng.range(9, 13)
-      do {
-        x = this.rng.range(-1, 1) * (ARENA - 18)
-        z = this.rng.range(-1, 1) * (ARENA - 18)
-        tries++
-      } while ((Math.hypot(x, z) < 20 || Math.hypot(x, z - COMBAT_ANCHOR_Z) < 18 || circleHitsObstacle(x, z, r, OBSTACLES)) && tries < 30)
-      this.bubbles.push({ x, z, r })
-    }
   }
 
   /** Threat multiplier — enemies get faster as total kills climb. */
@@ -464,15 +473,28 @@ export class Sim {
   }
 
   private completeSequence(p: PlayerState, e: Enemy, speedKill = false): void {
-    if (e.kind === 'BOSS' && --e.hp > 0) {
-      // Boss survives: new sequence, maybe a phase change.
-      const oldPhase = this.bossPhase
-      this.bossPhase = e.hp >= 7 ? 1 : e.hp >= 4 ? 2 : 3
-      e.seq = this.mkSeq('BOSS')
+    if (--e.hp > 0) {
+      if (e.kind === 'BOSS') {
+        const oldPhase = this.bossPhase
+        this.bossPhase = e.hp >= 7 ? 1 : e.hp >= 4 ? 2 : 3
+        e.seq = this.mkSeq('BOSS')
+        e.ti = 0
+        this.events.push({ t: 'boss', hp: e.hp, max: e.maxhp })
+        this.events.push({ t: 'seq', id: e.id, seq: e.seq, kind: e.kind })
+        if (this.bossPhase !== oldPhase) this.events.push({ t: 'bossphase', phase: this.bossPhase })
+        return
+      }
+      // Armored Phase 2 heavy enemy survives first word: crack armor, stagger, roll fresh word.
+      p.score += 40
+      const dx = e.x - p.x
+      const dz = e.z - p.z
+      const dl = Math.hypot(dx, dz) || 1
+      e.kx += (dx / dl) * 9
+      e.kz += (dz / dl) * 9
+      e.stag = Math.max(e.stag, 0.32)
+      e.seq = this.mkSeq(e.kind)
       e.ti = 0
-      this.events.push({ t: 'boss', hp: e.hp, max: e.maxhp })
       this.events.push({ t: 'seq', id: e.id, seq: e.seq, kind: e.kind })
-      if (this.bossPhase !== oldPhase) this.events.push({ t: 'bossphase', phase: this.bossPhase })
       return
     }
     this.killEnemy(e, p, speedKill)
@@ -485,6 +507,7 @@ export class Sim {
     this.wordDirty.delete(e.id)
     for (const p of this.players) if (p.lockId === e.id) p.lockId = -1
     this.kills++
+    if (e.kind !== 'BOSS') this.waveCleared++
     // Ragdoll launch: away from the shooter, spun by the impact.
     const dx = by ? e.x - by.x : this.rng.range(-1, 1)
     const dz = by ? e.z - by.z : this.rng.range(-1, 1)
@@ -517,26 +540,40 @@ export class Sim {
     }
     if (e.kind === 'BOSS') {
       this.boss = null
+      this.enemies.length = 0
       this.bullets.length = 0
       this.mortars.length = 0
       this.shocks.length = 0
-      if (by) by.score += 500
+      for (const p of this.players) p.lockId = -1
+      const cfg = waveConfig(this.wave)
+      if (by) by.score += 500 + cfg.bonusScore
       this.finish(true)
+      return
     }
-    const w = this.kills < WAVE2_KILLS ? 1 : this.kills < WAVE3_KILLS ? 2 : 3
-    if (w > this.wave && this.pendingWave === null) {
-      this.pendingWave = w
-      if (this.enemies.length === 0) this.enterIntermission(w)
+    const cfg = waveConfig(this.wave)
+    const quotaMet = this.mode === 'campaign'
+      ? (this.waveCleared >= cfg.quota || (this.waveSpawned >= cfg.quota && this.enemies.length === 0))
+      : this.kills >= this.wave * 20
+    if (this.wave < CAMPAIGN_WAVES.length && quotaMet && this.pendingWave === null) {
+      this.pendingWave = this.wave + 1
+      this.gameState = 'WaveCompleted'
+      if (this.enemies.length === 0) this.enterIntermission(this.pendingWave)
     }
   }
 
   /** Transition from cleared wave into exploration/recovery intermission before next wave. */
   private enterIntermission(nextWave: number): void {
     if (this.phase === 'INTERMISSION' || this.over !== 0) return
+    const curCfg = waveConfig(this.wave)
+    const nextCfg = waveConfig(nextWave)
+    const isPhaseShift = nextCfg.campaignPhase > curCfg.campaignPhase
+
     this.phase = 'INTERMISSION'
     this.nextWave = nextWave
     this.pendingWave = null
+    this.gameState = isPhaseShift ? 'PhaseTransition' : 'WaveCompleted'
     this.activationProgress = 0
+    this.checkpointVerified = false
     this.intermissionT = INTERMISSION_DURATION
     this.intermissionMax = INTERMISSION_DURATION
     this.bullets.length = 0
@@ -545,9 +582,25 @@ export class Sim {
     for (const p of this.players) {
       p.lockId = -1
       p.inv = 0
+      if (p.alive) {
+        if (curCfg.bonusScore > 0) p.score += curCfg.bonusScore
+        if (curCfg.bonusArmor > 0) p.armor = Math.min(p.maxArmor, p.armor + curCfg.bonusArmor)
+        if (curCfg.bonusHp > 0) p.hp = Math.min(p.maxHp, p.hp + curCfg.bonusHp)
+      }
     }
     this.spawnIntermissionPickups()
-    this.events.push({ t: 'phase', phase: 'INTERMISSION', nextWave, duration: INTERMISSION_DURATION })
+    this.events.push({
+      t: 'phase',
+      phase: 'INTERMISSION',
+      nextWave,
+      duration: INTERMISSION_DURATION,
+      gameState: this.gameState,
+      campaignPhase: nextCfg.campaignPhase,
+      phaseName: nextCfg.phaseName,
+      bonusArmor: curCfg.bonusArmor,
+      bonusHp: curCfg.bonusHp,
+      bonusScore: curCfg.bonusScore,
+    })
   }
 
   activationPhrase(): string {
@@ -590,6 +643,7 @@ export class Sim {
 
     this.events.push({ t: 'cp_hit', progress: this.activationProgress })
     if (this.activationProgress >= phrase.length) {
+      this.checkpointVerified = true
       this.beginWaveActivation()
       return 'complete'
     }
@@ -616,7 +670,7 @@ export class Sim {
 
   /** Smooth cinematic transition back to combat formation before spawning next wave. */
   beginWaveActivation(): void {
-    if (this.phase !== 'INTERMISSION' || this.over !== 0) return
+    if (this.phase !== 'INTERMISSION' || this.over !== 0 || !this.checkpointVerified) return
     this.phase = 'ACTIVATING'
     this.activatingT = ACTIVATING_DURATION
     this.intermissionT = 0
@@ -640,8 +694,10 @@ export class Sim {
   }
 
   private finishActivation(): void {
+    if (this.phase !== 'ACTIVATING' || this.over !== 0 || !this.checkpointVerified) return
     this.phase = 'COMBAT'
     this.activationProgress = 0
+    this.checkpointVerified = false
     this.activatingT = 0
     const total = this.players.length
     for (const p of this.players) {
@@ -659,10 +715,11 @@ export class Sim {
     this.startWave(this.nextWave)
   }
 
-  /** Instant activation helper preserved cleanly for state transitions. */
-  activateNextWave(): void {
-    if (this.phase === 'COMBAT' || this.over !== 0) return
+  /** Advance only after checkpoint typing has been verified (never bypasses typing). */
+  activateNextWave(): boolean {
+    if (this.phase === 'COMBAT' || this.over !== 0 || !this.checkpointVerified) return false
     this.finishActivation()
+    return true
   }
 
   /* ------------------------------------------------ combat physics: blasts, chains, mortars ------------------------------------------------ */
@@ -751,6 +808,7 @@ export class Sim {
   private finish(win: boolean): void {
     if (this.over !== 0) return
     this.over = win ? 1 : 2
+    this.gameState = win ? 'Victory' : 'GameOver'
     this.events.push({ t: 'over', win, score: this.players.reduce((s, p) => s + p.score, 0), kills: this.kills })
   }
 
@@ -762,10 +820,16 @@ export class Sim {
   }
 
   private startWave(w: number): void {
-    this.wave = w
-    this.events.push({ t: 'wave', w })
-    if (w === 3) {
-      // Clear the field, summon the Overlord.
+    const cfg = waveConfig(w)
+    this.wave = cfg.wave
+    this.campaignPhase = cfg.campaignPhase
+    this.waveSpawned = 0
+    this.waveCleared = 0
+    this.pendingWave = null
+    this.checkpointVerified = false
+    this.events.push({ t: 'wave', w: this.wave, phase: cfg.campaignPhase, phaseName: cfg.phaseName, quota: cfg.quota })
+    if (cfg.boss) {
+      // Clear the field, summon the Juggernaut with a dedicated boss introduction.
       for (const e of [...this.enemies]) {
         this.enemies.splice(this.enemies.indexOf(e), 1)
         for (const p of this.players) if (p.lockId === e.id) p.lockId = -1
@@ -773,8 +837,14 @@ export class Sim {
       const b = this.spawnEnemy('BOSS', 0, -44)
       this.boss = b
       this.bossPhase = 1
+      this.bossIntroT = 1.6
+      this.gameState = 'BossEncounter'
       this.events.push({ t: 'boss', hp: b.hp, max: b.maxhp })
+      this.events.push({ t: 'bossIntro', phase: cfg.campaignPhase })
       this.events.push({ t: 'seq', id: b.id, seq: b.seq, kind: b.kind })
+    } else {
+      this.gameState = 'WaveStarting'
+      this.waveStartT = 0.01
     }
   }
 
@@ -803,6 +873,8 @@ export class Sim {
           this.enemies.some(o => Math.hypot(o.x - x, o.z - z) < (er + KINDS[o.kind].radius) * 1.6))
       )
     }
+    const cfg = waveConfig(this.wave)
+    const hp = kind === 'BOSS' ? 10 : (kind === 'GRUNT' && cfg.heavyHp > 1 ? cfg.heavyHp : 1)
     const e: Enemy = {
       id: this.nextEnemyId++,
       kind, x, z,
@@ -815,13 +887,14 @@ export class Sim {
       y: 0, vy: 0, kx: 0, kz: 0, stag: 0,
       seq: this.mkSeq(kind),
       ti: 0,
-      hp: kind === 'BOSS' ? 10 : 1,
-      maxhp: kind === 'BOSS' ? 10 : 1,
+      hp,
+      maxhp: hp,
       shootCd: 2 + this.rng.next() * 3,
       patternCd: 4,
       volleyLeft: 0, volleyT: 0, addCd: 8, mortarCd: 3.5,
     }
     this.enemies.push(e)
+    if (kind !== 'BOSS') this.waveSpawned++
     this.spawnedIds.push(e.id)
     this.events.push({ t: 'seq', id: e.id, seq: e.seq, kind: e.kind })
     return e
@@ -837,12 +910,18 @@ export class Sim {
   }
 
   private spawnToCap(): void {
-    // Only spawn enemies during active combat before the wave quota clears.
-    if (this.phase !== 'COMBAT' || this.pendingWave !== null || this.wave >= 3) return
-    const cap = enemyCap(this.wave, this.kills)
+    // Only spawn enemies during WaveActive combat while wave quota remains (no endless spawning in campaign).
+    if (this.phase !== 'COMBAT' || this.gameState !== 'WaveActive' || this.pendingWave !== null) return
+    const cfg = waveConfig(this.wave)
+    if (cfg.boss) return
+    const cap = enemyCap(this.wave, this.waveCleared)
     const alive = this.aliveCenter()
     while (this.enemies.length < cap) {
-      this.spawnEnemy(pickKind(this.wave, this.rng), alive.x, alive.z)
+      if (this.mode === 'campaign' && this.waveSpawned >= cfg.quota) break
+      const nextKind = this.wave === 4 && this.waveSpawned < HYBRID_KINDS.length
+        ? HYBRID_KINDS[this.waveSpawned]!
+        : pickKind(this.wave, this.rng)
+      this.spawnEnemy(nextKind, alive.x, alive.z)
     }
   }
 
@@ -942,6 +1021,14 @@ export class Sim {
 
   step(dt: number, inputs: InputState[]): void {
     if (this.over !== 0) return
+    if (this.gameState === 'Ready') this.startWave(1)
+    if (this.gameState === 'WaveStarting') {
+      this.waveStartT = Math.max(0, this.waveStartT - dt)
+      if (this.waveStartT <= 0) {
+        this.gameState = waveConfig(this.wave).boss ? 'BossEncounter' : 'WaveActive'
+      }
+    }
+    if (this.bossIntroT > 0) this.bossIntroT = Math.max(0, this.bossIntroT - dt)
     this.time += dt
     this.runClock += dt
 
@@ -1247,7 +1334,7 @@ export class Sim {
         // Stagger or launch interrupts the attack windup!
         e.windup = 0
       }
-      if (def.boss) this.bossPatterns(e, dt)
+      if (def.boss && this.bossIntroT <= 0) this.bossPatterns(e, dt)
       // Contact damage (only while grounded).
       if (dist < PLAYER_RADIUS + def.radius && tgt.inv <= 0 && grounded) {
         this.hurtPlayer(tgt)
@@ -1255,6 +1342,13 @@ export class Sim {
           const i = this.enemies.indexOf(e)
           if (i >= 0) this.enemies.splice(i, 1)
           for (const p of this.players) if (p.lockId === e.id) p.lockId = -1
+          this.waveCleared++
+          const wCfg = waveConfig(this.wave)
+          if (this.mode === 'campaign' && this.wave < CAMPAIGN_WAVES.length &&
+              this.waveSpawned >= wCfg.quota && this.enemies.length === 0 && this.pendingWave === null) {
+            this.pendingWave = this.wave + 1
+            this.gameState = 'WaveCompleted'
+          }
         }
       }
     }
@@ -1368,8 +1462,7 @@ export class Sim {
     // 6. Phase / Spawning.
     if (this.phase === 'INTERMISSION') {
       this.intermissionT = Math.max(0, this.intermissionT - dt)
-      if (this.intermissionT <= 0) this.beginWaveActivation()
-    } else {
+    } else if (this.phase === 'COMBAT') {
       if (this.pendingWave !== null && this.enemies.length === 0) {
         this.enterIntermission(this.pendingWave)
       } else {
@@ -1428,6 +1521,12 @@ export class Sim {
       pt: Math.round(this.intermissionT * 10) / 10,
       nw: this.nextWave,
       cp: [this.atCheckpoint() ? 1 : 0, this.activationProgress],
+      gs: this.gameState,
+      cph: this.campaignPhase,
+      wt: waveConfig(this.wave).quota,
+      wr: this.remainingInWave(),
+      bp: this.bossPhase,
+      bi: Math.round(this.bossIntroT * 10) / 10,
       bs: this.bullets.map(b => [
         Math.round(b.x * 100) / 100, Math.round(b.z * 100) / 100,
         Math.round(b.dx * 1000) / 1000, Math.round(b.dz * 1000) / 1000,
@@ -1464,13 +1563,38 @@ export class Sim {
     this.enterIntermission(nextWave)
   }
 
-  /** Directly kill N enemies without touching the field (drives wave transitions). */
+  /** Directly jump to a wave cleanly (used by unit tests). */
+  debugSetWave(w: number): void {
+    this.enemies.length = 0
+    this.phase = 'COMBAT'
+    this.startWave(w)
+    if (this.gameState === 'WaveStarting') {
+      this.waveStartT = 0
+      this.gameState = 'WaveActive'
+    }
+    this.bossIntroT = 0
+  }
+
+  /** Directly kill N enemies without touching the field (drives wave progression tests). */
   debugAddKills(n: number, by = 0): void {
     this.kills += n
     this.players[by]!.kills += n
     this.players[by]!.score += n * 100
-    const w = this.kills < WAVE2_KILLS ? 1 : this.kills < WAVE3_KILLS ? 2 : 3
-    if (w !== this.wave) this.startWave(w)
+    let acc = 0
+    let targetWave = CAMPAIGN_WAVES.length
+    for (const c of CAMPAIGN_WAVES) {
+      if (c.boss) { targetWave = c.wave; break }
+      acc += c.quota
+      if (this.kills < acc) { targetWave = c.wave; break }
+    }
+    if (targetWave !== this.wave) {
+      this.startWave(targetWave)
+      if (this.gameState === 'WaveStarting') {
+        this.waveStartT = 0
+        this.gameState = 'WaveActive'
+      }
+      this.bossIntroT = 0
+    }
   }
 
   /** Type a key aimed at a specific enemy id, bypassing nearest-match search. */

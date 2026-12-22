@@ -155,10 +155,10 @@ export function howToPlayContent(card: HTMLElement): void {
   for (const t of [
     'Correct keys build a STREAK. Miss or get hit — the streak breaks.',
     'The streak feeds ADRENALINE: faster movement, multiplied score.',
-    'THREAT climbs with kills: the range gets meaner. Waves at 50 and 100 kills.',
-    'Wave 2: Gunners fire low — jump their rounds. Reach words unlock next.',
-    'Wave 3: the JUGGERNAUT. Blast waves, bullet rings, aimed volleys.',
-    'Yellow-green GAS clouds halve your speed. White MED KITS restore armor plates.',
+    'Phase 1 (Waves 1–2): Standard Combat — clear waves to unlock exploration & pickups.',
+    'Phase 2 (Waves 3–4): Heavy Assault — armored 2-word bruisers & SMG gunners.',
+    'Phase 3 (Wave 5): the JUGGERNAUT Boss — blast waves, bullet rings, and aimed volleys.',
+    'Reach the glowing checkpoint during recovery and type the wave code to deploy.',
   ]) ul.append(el('li', '', t))
   card.append(ul)
   card.append(el('h3', '', 'SQUAD LINK'))

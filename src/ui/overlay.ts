@@ -26,18 +26,20 @@ export class OverlayScreens {
   private shareText = ''
 
   constructor(parent: HTMLElement) {
-    this.gameover = el('div')
+    this.gameover = (parent.querySelector('#gameover') as HTMLElement | null) ?? el('div')
     this.gameover.id = 'gameover'
-    this.pause = el('div')
+    this.pause = (parent.querySelector('#pause') as HTMLElement | null) ?? el('div')
     this.pause.id = 'pause'
-    this.toasts = el('div')
+    this.toasts = (parent.querySelector('#toasts') as HTMLElement | null) ?? el('div')
     this.toasts.id = 'toasts'
     this.toasts.setAttribute('aria-live', 'polite')
-    this.dmgEl = el('div')
+    this.dmgEl = (document.body.querySelector('#dmg') as HTMLElement | null) ?? el('div')
     this.dmgEl.id = 'dmg'
     this.dmgEl.style.position = 'absolute'
-    parent.append(this.gameover, this.pause, this.toasts)
-    document.body.append(this.dmgEl)
+    if (!this.gameover.parentElement) parent.append(this.gameover)
+    if (!this.pause.parentElement) parent.append(this.pause)
+    if (!this.toasts.parentElement) parent.append(this.toasts)
+    if (!this.dmgEl.parentElement) document.body.appendChild(this.dmgEl)
   }
 
   damageFlash(): void {
@@ -60,6 +62,9 @@ export class OverlayScreens {
     this.gameover.innerHTML = ''
     const box = el('div', `go-box${win ? ' win' : ''}`)
     box.append(el('h1', '', win ? 'RANGE CLEAR' : 'OPERATOR DOWN'))
+    const cPhase = vm.campaignPhase ?? (vm.wave >= 5 ? 3 : vm.wave >= 3 ? 2 : 1)
+    const pName = vm.phaseName ?? (cPhase === 3 ? 'FINAL BOSS' : cPhase === 2 ? 'HEAVY ASSAULT' : 'STANDARD COMBAT')
+    box.append(el('div', 'go-sub', win ? 'CAMPAIGN VICTORY · JUGGERNAUT ELIMINATED' : `MISSION FAILED · PHASE ${cPhase} (${pName})`))
     const total = players.reduce((s, p) => s + p.score, 0)
     box.append(el('div', 'go-rank', rank(total)))
     const stats = el('div', 'go-stats')
@@ -77,7 +82,8 @@ export class OverlayScreens {
       addStat(`${p.name} BEST STREAK`, `${p.bestCombo}x`)
     }
     addStat('TIME', formatClock(vm.time))
-    addStat('WAVE', vm.wave === 3 ? 'BOSS' : String(vm.wave))
+    addStat('PHASE', `${cPhase}/3 · ${pName}`)
+    addStat('WAVE', vm.wave >= 5 ? 'BOSS (5/5)' : `${vm.wave}/${vm.totalWaves ?? 5}`)
     box.append(stats)
     const row = el('div', 'row-actions')
     const retry = el('button', 'btn primary', 'RUN IT BACK')

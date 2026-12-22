@@ -30,12 +30,15 @@ describe('waves', () => {
     expect(sim.typeKey(0, target.seq[0]!)).toBe('advance')
   })
 
-  it('transitions to wave 2 at 50 kills; wave-2 enemies use unlocked 4-5 letter words', () => {
+  it('transitions to wave 2 after wave 1 quota (12 kills); wave-2 enemies use 4-5 letter words', () => {
     const sim = new Sim({ seed: 'w2', playerCount: 1 })
+    expect(sim.gameState).toBe('Ready')
     drive(sim, 5)
-    sim.debugAddKills(50)
+    expect(sim.gameState).toBe('WaveActive')
+    sim.debugAddKills(12)
     drive(sim, 5)
     expect(sim.wave).toBe(2)
+    expect(sim.campaignPhase).toBe(1)
     expect(sim.events.some(e => e.t === 'wave' && e.w === 2)).toBe(true)
     // Clear the wave-1 leftovers.
     for (const e of [...sim.enemies]) {
@@ -49,30 +52,33 @@ describe('waves', () => {
     }
   })
 
-  it('wave-2 mix is elite-heavy, wave-1 grunt-heavy (pickKind distribution)', () => {
+  it('assigns dedicated single-type waves 1-3 and balanced 4-type hybrid in wave 4', () => {
     const rng = new RNG('mix')
-    const wave2 = Array.from({ length: 2000 }, () => pickKind(2, rng))
-    const elites = wave2.filter(k => k === 'ELITE').length
-    expect(elites).toBeGreaterThan(1100)
-    expect(elites).toBeLessThan(1500)
-    const rng2 = new RNG('mix2')
-    const wave1 = Array.from({ length: 2000 }, () => pickKind(1, rng2))
-    const runners = wave1.filter(k => k === 'RUNNER').length
-    expect(runners).toBeGreaterThan(550)
-    expect(runners).toBeLessThan(850)
+    expect(Array.from({ length: 100 }, () => pickKind(1, rng)).every(k => k === 'RUNNER')).toBe(true)
+    expect(Array.from({ length: 100 }, () => pickKind(2, rng)).every(k => k === 'GRUNT')).toBe(true)
+    expect(Array.from({ length: 100 }, () => pickKind(3, rng)).every(k => k === 'FLANKER')).toBe(true)
+    const wave4 = Array.from({ length: 2000 }, () => pickKind(4, rng))
+    for (const kind of ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE'] as const) {
+      const count = wave4.filter(k => k === kind).length
+      expect(count).toBeGreaterThan(400)
+      expect(count).toBeLessThan(600)
+    }
   })
 
-  it('clears the field and summons the boss at 100 kills', () => {
-    const sim = new Sim({ seed: 'w3', playerCount: 1 })
+  it('clears the field and summons the final boss in phase 3 (wave 5)', () => {
+    const sim = new Sim({ seed: 'w5', playerCount: 1 })
     drive(sim, 5)
-    sim.debugAddKills(100)
+    sim.debugAddKills(64)
     drive(sim, 5)
-    expect(sim.wave).toBe(3)
+    expect(sim.wave).toBe(5)
+    expect(sim.campaignPhase).toBe(3)
+    expect(sim.gameState).toBe('BossEncounter')
     expect(sim.boss).not.toBeNull()
     expect(sim.boss!.kind).toBe('BOSS')
     expect(sim.boss!.seq.length).toBe(7)
     expect(sim.enemies.filter(e => e.kind !== 'BOSS').length).toBe(0)
     expect(sim.events.some(e => e.t === 'boss')).toBe(true)
+    expect(sim.events.some(e => e.t === 'bossIntro')).toBe(true)
   })
 
   it('same seed produces identical spawns', () => {
@@ -106,7 +112,7 @@ describe('combat', () => {
   it('MISS BREAKS THE COMBO (the fix the original README promised)', () => {
     const sim = new Sim({ seed: 'c2', playerCount: 1 })
     drive(sim, 5)
-    sim.debugAddKills(50)
+    sim.debugAddKills(12)
     drive(sim, 5)
     // Cull wave-1 leftovers so wave-2 spawns refill the field.
     for (const e of [...sim.enemies]) {
@@ -228,7 +234,7 @@ describe('ai & steering', () => {
   it('elites telegraph shots with a windup event before firing', () => {
     const sim = new Sim({ seed: 'ai-windup', playerCount: 1 })
     drive(sim, 3)
-    sim.debugAddKills(50)
+    sim.debugAddKills(44)
     drive(sim, 2)
     for (const e of [...sim.enemies]) {
       while (sim.enemies.includes(e)) sim.debugTypeAt(0, e.seq[e.ti]!, e.id)
@@ -470,7 +476,149 @@ describe('ai & steering', () => {
       drive(sim, 1)
     }
     expect(sim.over).toBe(1)
+    expect(sim.gameState).toBe('Victory')
     expect(sim.shocks.length).toBe(0)
     expect(sim.bullets.length).toBe(0)
+  })
+
+  it('enforces finite wave quotas without endless spawning and progresses through PhaseTransition to Victory and GameOver', () => {
+    const sim = new Sim({ seed: 'campaign-flow', playerCount: 1 })
+    expect(sim.gameState).toBe('Ready')
+    drive(sim, 3)
+    expect(sim.gameState).toBe('WaveActive')
+    expect(sim.wave).toBe(1)
+
+    const clearCombatWave = (s: Sim): Set<string> => {
+      const seenKinds = new Set<string>()
+      let g = 0
+      while (s.phase === 'COMBAT' && g++ < 200) {
+        for (const e of s.enemies) seenKinds.add(e.kind)
+        while (s.enemies.length > 0) {
+          const e = s.enemies[0]!
+          seenKinds.add(e.kind)
+          while (s.enemies.includes(e)) s.debugTypeAt(0, e.seq[e.ti]!, e.id)
+        }
+        drive(s, 2)
+      }
+      return seenKinds
+    }
+
+    // Clear all 12 Wave 1 enemies: RUNNER only.
+    const w1Kinds = clearCombatWave(sim)
+    expect([...w1Kinds]).toEqual(['RUNNER'])
+    expect(sim.waveSpawned).toBe(12)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.gameState).toBe('WaveCompleted')
+    expect(sim.nextWave).toBe(2)
+
+    const completeCheckpoint = (s: Sim, targetWave: number): void => {
+      const p0 = s.players[0]!
+      p0.x = CHECKPOINT_X
+      p0.z = CHECKPOINT_Z
+      for (const ch of `WAVE${targetWave}`) {
+        s.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+      }
+      drive(s, 75)
+    }
+
+    // Activate Wave 2 -> GRUNT only -> clear Wave 2 -> PhaseTransition into Phase 2 (Wave 3 Heavy Assault).
+    completeCheckpoint(sim, 2)
+    expect(sim.wave).toBe(2)
+    expect(sim.gameState).toBe('WaveActive')
+    const w2Kinds = clearCombatWave(sim)
+    expect([...w2Kinds]).toEqual(['GRUNT'])
+    expect(sim.gameState).toBe('PhaseTransition')
+    expect(sim.nextWave).toBe(3)
+
+    // Activate Wave 3 (Phase 2) -> FLANKER only -> complete -> Wave 4.
+    completeCheckpoint(sim, 3)
+    expect(sim.wave).toBe(3)
+    expect(sim.campaignPhase).toBe(2)
+    const w3Kinds = clearCombatWave(sim)
+    expect([...w3Kinds]).toEqual(['FLANKER'])
+    expect(sim.nextWave).toBe(4)
+
+    // Activate Wave 4 (Phase 2) -> Hybrid (RUNNER + GRUNT(2HP) + FLANKER + ELITE) -> Wave 5.
+    completeCheckpoint(sim, 4)
+    expect(sim.wave).toBe(4)
+    const heavy = sim.enemies.find(e => e.kind === 'GRUNT')
+    expect(heavy?.maxhp).toBe(2)
+    const w4Kinds = clearCombatWave(sim)
+    for (const k of ['RUNNER', 'GRUNT', 'FLANKER', 'ELITE']) expect(w4Kinds.has(k)).toBe(true)
+    expect(sim.nextWave).toBe(5)
+
+    // Activate Wave 5 (Final Boss) via checkpoint and defeat Boss -> Victory; separate run verifies GameOver.
+    completeCheckpoint(sim, 5)
+    expect(sim.wave).toBe(5)
+    expect(sim.gameState).toBe('BossEncounter')
+    const boss = sim.boss!
+    while (sim.boss) {
+      for (const ch of boss.seq) {
+        if (!sim.boss) break
+        sim.debugTypeAt(0, ch, boss.id)
+      }
+      drive(sim, 1)
+    }
+    expect(sim.gameState).toBe('Victory')
+    expect(sim.over).toBe(1)
+
+    const loseSim = new Sim({ seed: 'lose-state', playerCount: 1 })
+    drive(loseSim, 3)
+    loseSim.players[0]!.hp = 0
+    loseSim.players[0]!.alive = false
+    drive(loseSim, 1)
+    expect(loseSim.gameState).toBe('GameOver')
+    expect(loseSim.over).toBe(2)
+  })
+
+  it('never bypasses checkpoint typing on timer expiration, proximity alone, or activateNextWave()', () => {
+    const sim = new Sim({ seed: 'cp-no-bypass', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+
+    sim.debugEnterIntermission(2)
+    sim.events.length = 0
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+
+    // Move onto checkpoint without typing, then let intermission timer expire past 25s -> still INTERMISSION.
+    p.x = CHECKPOINT_X
+    p.z = CHECKPOINT_Z
+    expect(sim.atCheckpoint()).toBe(true)
+    drive(sim, 60 * 30)
+    expect(sim.intermissionT).toBe(0)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+    expect(sim.events.some(ev => ev.t === 'phase' || ev.t === 'wave')).toBe(false)
+
+    // Direct activateNextWave() call without completing typing must not advance the wave.
+    expect(sim.activateNextWave()).toBe(false)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+
+    // Partial/mistyped input resets progress and does not advance.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'W' }])
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'X' }])
+    expect(sim.activationProgress).toBe(0)
+    expect(sim.phase).toBe('INTERMISSION')
+
+    // Completing the exact activation phrase once authorizes exactly one ACTIVATING -> COMBAT transition.
+    sim.events.length = 0
+    for (const ch of ['W', 'A', 'V', 'E', '2']) {
+      sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+    }
+    expect(sim.phase).toBe('ACTIVATING')
+    // Duplicate beginWaveActivation calls during activation must be ignored cleanly.
+    sim.beginWaveActivation()
+    drive(sim, 80)
+
+    const actEvents = sim.events.filter(ev => ev.t === 'phase' && ev.phase === 'ACTIVATING')
+    const combatEvents = sim.events.filter(ev => ev.t === 'phase' && ev.phase === 'COMBAT')
+    const waveEvents = sim.events.filter(ev => ev.t === 'wave')
+    expect(actEvents.length).toBe(1)
+    expect(combatEvents.length).toBe(1)
+    expect(waveEvents.length).toBe(1)
+    expect(sim.phase).toBe('COMBAT')
+    expect(sim.wave).toBe(2)
   })
 })

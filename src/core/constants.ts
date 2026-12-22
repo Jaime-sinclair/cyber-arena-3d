@@ -30,6 +30,49 @@ export const INV_TIME = 1
 
 export type PickupKind = 'HEALTH' | 'ARMOR'
 export type GamePhase = 'COMBAT' | 'INTERMISSION' | 'ACTIVATING'
+export type CampaignMode = 'campaign' | 'endless'
+export type CampaignPhase = 1 | 2 | 3
+export type GameState =
+  | 'Ready'
+  | 'WaveStarting'
+  | 'WaveActive'
+  | 'WaveCompleted'
+  | 'PhaseTransition'
+  | 'BossEncounter'
+  | 'Victory'
+  | 'GameOver'
+
+export interface WaveConfig {
+  wave: number
+  campaignPhase: CampaignPhase
+  phaseName: string
+  label: string
+  /** Exact number of enemies to spawn and defeat in campaign mode (no endless spawning). */
+  quota: number
+  /** Maximum simultaneous enemies active on the field during this wave. */
+  maxConcurrent: number
+  /** Hit points for heavy Grunt bruisers in this wave (1 in Phase 1, 2 in Phase 2 Heavy Assault). */
+  heavyHp: number
+  /** Progression rewards granted on completing this wave. */
+  bonusArmor: number
+  bonusHp: number
+  bonusScore: number
+  boss: boolean
+}
+
+export const CAMPAIGN_WAVES: readonly WaveConfig[] = [
+  { wave: 1, campaignPhase: 1, phaseName: 'STANDARD COMBAT', label: 'WAVE 1 · FIRST CONTACT', quota: 12, maxConcurrent: 5, heavyHp: 1, bonusArmor: 0, bonusHp: 0, bonusScore: 250, boss: false },
+  { wave: 2, campaignPhase: 1, phaseName: 'STANDARD COMBAT', label: 'WAVE 2 · ESCALATION', quota: 16, maxConcurrent: 7, heavyHp: 1, bonusArmor: 2, bonusHp: 4, bonusScore: 500, boss: false },
+  { wave: 3, campaignPhase: 2, phaseName: 'HEAVY ASSAULT', label: 'WAVE 3 · HEAVY BREACH', quota: 16, maxConcurrent: 7, heavyHp: 2, bonusArmor: 2, bonusHp: 4, bonusScore: 600, boss: false },
+  { wave: 4, campaignPhase: 2, phaseName: 'HEAVY ASSAULT', label: 'WAVE 4 · IRON STORM', quota: 20, maxConcurrent: 8, heavyHp: 2, bonusArmor: 3, bonusHp: 6, bonusScore: 1000, boss: false },
+  { wave: 5, campaignPhase: 3, phaseName: 'FINAL BOSS', label: 'WAVE 5 · JUGGERNAUT', quota: 1, maxConcurrent: 1, heavyHp: 1, bonusArmor: 0, bonusHp: 0, bonusScore: 2000, boss: true },
+]
+
+export function waveConfig(wave: number): WaveConfig {
+  const idx = Math.max(0, Math.min(CAMPAIGN_WAVES.length - 1, Math.floor(wave) - 1))
+  return CAMPAIGN_WAVES[idx]!
+}
+
 export const HEALTH_PICKUP_AMOUNT = 6
 export const ARMOR_PICKUP_AMOUNT = 5
 export const INTERMISSION_DURATION = 25

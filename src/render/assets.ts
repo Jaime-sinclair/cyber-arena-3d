@@ -24,7 +24,7 @@ interface FileSpec {
 }
 
 const SPECS: FileSpec[] = [
-  { key: 'player', url: 'models/player.glb', weight: 706_676 },
+  { key: 'player', url: 'models/player.glb', weight: 491_000 },
   { key: 'runner', url: 'models/enemy.glb', weight: 1_245_172 },
   { key: 'grunt', url: 'models/enemy2.glb', weight: 591_488 },
   { key: 'boss', url: 'models/boss.glb', weight: 661_886 },

@@ -25,7 +25,12 @@ export class Hud {
   private readonly armorFill: HTMLElement
   private readonly armorVal: HTMLElement
   private readonly timeEl: HTMLElement
+  private readonly phaseEl: HTMLElement
   private readonly waveEl: HTMLElement
+  private readonly phaseBanner: HTMLElement
+  private readonly phaseBannerTitle: HTMLElement
+  private readonly phaseBannerSub: HTMLElement
+  private phaseBannerHideAt = 0
   private readonly scoreEl: HTMLElement
   private readonly comboEl: HTMLElement
   private readonly comboWrap: HTMLElement
@@ -38,6 +43,8 @@ export class Hud {
   private readonly targetEl: HTMLElement
   private readonly tkPlate: HTMLElement
   private readonly bossBar: HTMLElement
+  private readonly bossTitleEl: HTMLElement
+  private readonly bossHpEl: HTMLElement
   private readonly bossFill: HTMLElement
   private readonly partnerChip: HTMLElement
   private readonly partnerName: HTMLElement
@@ -70,6 +77,7 @@ export class Hud {
   private partnerVisible = false
 
   constructor(parent: HTMLElement, cb: HudCallbacks) {
+    parent.querySelector('#hud')?.remove()
     this.root = el('div')
     this.root.id = 'hud'
     this.root.style.display = 'none'
@@ -102,11 +110,12 @@ export class Hud {
     dash.append(dashBar)
     tl.append(dash)
 
-    // Top-center: clock + wave
+    // Top-center: phase badge + clock + wave/remaining
     const tc = el('div', 'u p hud-tc')
+    this.phaseEl = el('span', 'hud-phase', 'PHASE 1 · STANDARD COMBAT')
     this.timeEl = el('b', 'hud-time', '00:00')
-    this.waveEl = el('span', 'hud-sub', 'WAVE 1')
-    tc.append(this.timeEl, this.waveEl)
+    this.waveEl = el('span', 'hud-sub', 'WAVE 1/5 · 12 LEFT')
+    tc.append(this.phaseEl, this.timeEl, this.waveEl)
 
     // Top-right: score
     const tr = el('div', 'u p hud-tr')
@@ -114,10 +123,21 @@ export class Hud {
     this.scoreEl = el('b', 'hud-score', '0')
     tr.append(this.scoreEl)
 
-    // Boss bar (hidden until wave 3)
+    // Phase / Wave announcement banner (brief non-blocking banner)
+    this.phaseBanner = el('div', 'u phase-banner')
+    this.phaseBanner.style.display = 'none'
+    this.phaseBannerTitle = el('b', 'pb-title', '')
+    this.phaseBannerSub = el('span', 'pb-sub', '')
+    this.phaseBanner.append(this.phaseBannerTitle, this.phaseBannerSub)
+
+    // Boss bar (hidden until Phase 3 Final Boss)
     this.bossBar = el('div', 'u p boss-bar')
     this.bossBar.style.display = 'none'
-    this.bossBar.append(el('span', 'boss-title', 'JUGGERNAUT'))
+    const bossHead = el('div', 'boss-head')
+    this.bossTitleEl = el('span', 'boss-title', 'JUGGERNAUT')
+    this.bossHpEl = el('span', 'boss-hp', '10/10')
+    bossHead.append(this.bossTitleEl, this.bossHpEl)
+    this.bossBar.append(bossHead)
     const bar = el('div', 'bar')
     this.bossFill = el('i')
     bar.append(this.bossFill)
@@ -234,8 +254,17 @@ export class Hud {
     pauseBtn.setAttribute('aria-label', 'Pause')
     pauseBtn.addEventListener('click', cb.onPause)
 
-    this.root.append(tl, tc, tr, this.bossBar, this.interBanner, this.comboWrap, meters, st, this.partnerChip, curr, this.camChip, modeChip, this.tkPlate, this.cpPrompt, bottom, pauseBtn)
+    this.root.append(tl, tc, tr, this.phaseBanner, this.bossBar, this.interBanner, this.comboWrap, meters, st, this.partnerChip, curr, this.camChip, modeChip, this.tkPlate, this.cpPrompt, bottom, pauseBtn)
     parent.append(this.root)
+  }
+
+  announce(title: string, sub = '', tone: 'info' | 'ok' | 'boss' = 'info'): void {
+    this.phaseBanner.className = `u phase-banner${tone === 'info' ? '' : ` ${tone}`}`
+    this.phaseBannerTitle.textContent = title
+    this.phaseBannerSub.textContent = sub
+    this.phaseBannerSub.style.display = sub ? 'block' : 'none'
+    this.phaseBanner.style.display = 'flex'
+    this.phaseBannerHideAt = performance.now() + 2600
   }
 
   flashCheckpointError(): void {
@@ -287,15 +316,36 @@ export class Hud {
       this.overclockFill.style.width = `${Math.min(100, (combo / 12) * 100)}%`
       this.dashFill.style.width = `${Math.min(100, (1 - p.dashCd / 1.8) * 100)}%`
     }
+    const totalW = vm.totalWaves ?? 5
+    const cPhase = vm.campaignPhase ?? (vm.wave >= 5 ? 3 : vm.wave >= 3 ? 2 : 1)
+    const pName = vm.phaseName ?? (cPhase === 3 ? 'FINAL BOSS' : cPhase === 2 ? 'HEAVY ASSAULT' : 'STANDARD COMBAT')
+    this.set(this.phaseEl, 'cph', `PHASE ${cPhase} · ${pName}`)
     this.set(this.timeEl, 'time', formatClock(vm.time))
-    this.set(this.waveEl, 'wave', vm.wave === 3 ? 'FINAL WAVE' : `WAVE ${vm.wave}`)
+    const remCount = vm.waveRemaining ?? vm.enemies.length
+    const waveText = vm.phase === 'INTERMISSION'
+      ? `WAVE ${vm.wave}/${totalW} CLEAR · NEXT WAVE ${vm.nextWave ?? vm.wave + 1}`
+      : cPhase === 3
+        ? `FINAL BOSS · WAVE ${vm.wave}/${totalW}`
+        : `WAVE ${vm.wave}/${totalW} · ${remCount} LEFT`
+    this.set(this.waveEl, 'wave', waveText)
     this.set(this.killsEl, 'kills', String(vm.kills))
     this.set(this.wpmEl, 'wpm', `${wpmVal} / ${accVal}%`)
     this.threatFill.style.width = `${Math.min(100, threat * 66)}%`
 
+    if (this.phaseBannerHideAt > 0 && performance.now() >= this.phaseBannerHideAt) {
+      this.phaseBannerHideAt = 0
+      this.phaseBanner.style.display = 'none'
+    }
+
     const boss = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
     this.bossBar.style.display = boss ? 'block' : 'none'
-    if (boss) this.bossFill.style.width = `${Math.max(0, vm.bossHp / vm.bossMax) * 100}%`
+    if (boss) {
+      const bp = vm.bossPhase ?? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3)
+      const roman = bp === 1 ? 'I' : bp === 2 ? 'II' : 'III'
+      this.set(this.bossTitleEl, 'btitle', `JUGGERNAUT · PHASE ${roman}`)
+      this.set(this.bossHpEl, 'bhp', `${vm.bossHp}/${vm.bossMax}`)
+      this.bossFill.style.width = `${Math.max(0, vm.bossHp / vm.bossMax) * 100}%`
+    }
 
     // Phase-adaptive HUD: combat clutter de-emphasizes during exploration intermission.
     const phase = vm.phase ?? 'COMBAT'
@@ -377,20 +427,22 @@ export class Hud {
       : 'HOME ROW ANCHORED · SPACE JUMP · SHIFT SPRINT · TAB CAMERA · ESC PAUSE')
 
     const status = vm.over === 1
-      ? 'RANGE CLEAR'
+      ? 'RANGE CLEAR — CAMPAIGN VICTORY'
       : vm.over === 2
         ? 'OPERATOR DOWN'
         : activating
           ? `DEPLOYING WAVE ${vm.nextWave ?? vm.wave + 1}…`
           : intermission
             ? (cp?.reached ? `TYPE "${cp.phrase}" TO ACTIVATE` : `EXPLORE ARENA · REACH CHECKPOINT (${Math.ceil(vm.intermissionT ?? 0)}S)`)
-            : (p?.combo ?? 0) >= 7
-              ? `ADRENALINE RUSH ${p!.combo}x`
-              : vm.wave === 2
-                ? 'GUNNERS: MULTI-LETTER WORDS'
-                : vm.wave === 3
-                  ? 'JUGGERNAUT — JUMP THE BLAST WAVES'
-                  : 'RANGE HOT'
+            : (vm.bossIntroT ?? 0) > 0
+              ? 'PHASE 3: JUGGERNAUT ENGAGED'
+              : (p?.combo ?? 0) >= 7
+                ? `ADRENALINE RUSH ${p!.combo}x`
+                : cPhase === 3
+                  ? 'FINAL BOSS — JUMP THE BLAST WAVES'
+                  : cPhase === 2
+                    ? 'PHASE 2: HEAVY ASSAULT — MULTI-HP BRUISERS & GUNNERS'
+                    : 'PHASE 1: STANDARD COMBAT'
     this.set(this.statusEl, 'status', status)
 
     if (this.partnerVisible && vm.players[1]) {

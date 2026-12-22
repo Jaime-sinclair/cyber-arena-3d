@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import {
-  CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS,
+  CAMPAIGN_WAVES, CHECKPOINT_RADIUS, CHECKPOINT_X, CHECKPOINT_Z, FIXED_DT, KEYS, KILL_MSGS, KINDS, waveConfig,
 } from '../core/constants'
 import { Sim } from '../core/sim'
 import { randomCode } from '../core/rng'
@@ -76,7 +76,6 @@ export class Session {
   private readonly bulletPool: THREE.Mesh[] = []
   private readonly shockPool: THREE.Mesh[] = []
   private readonly pickupPool: THREE.Group[] = []
-  private readonly bubbleMeshes: THREE.Group[] = []
   private readonly propFx: PropRenderer
   /** Local player fall tracking for landing thuds. */
   private prevLocalY = 0
@@ -92,7 +91,7 @@ export class Session {
   private startedAt = 0
 
   private readonly held = new Set<string>()
-  private pendingKey: string | null = null
+  private readonly keyQueue: string[] = []
   private jumpQueued = false
   private dashQueued = false
   private lockFeedbackId = -1
@@ -227,7 +226,7 @@ export class Session {
       if (this.paused) return
       const cp = this.lastVM?.checkpoint
       if (this.lastVM?.phase === 'INTERMISSION' && cp?.reached && cp.phrase[cp.progress] === ' ') {
-        this.pendingKey = ' '
+        if (this.keyQueue.length < 16) this.keyQueue.push(' ')
       } else {
         this.jumpQueued = true
       }
@@ -256,12 +255,12 @@ export class Session {
     if (this.paused || this.lastVM?.phase === 'ACTIVATING') return
     if (this.lastVM?.phase === 'INTERMISSION') {
       if (this.lastVM.checkpoint?.reached && /^[A-Z0-9]$/.test(ch)) {
-        this.pendingKey = ch
+        if (this.keyQueue.length < 16) this.keyQueue.push(ch)
       }
       return
     }
     if (!KEYS.includes(ch)) return
-    this.pendingKey = ch
+    if (this.keyQueue.length < 16) this.keyQueue.push(ch)
     this.predictFireFeedback(ch)
   }
 
@@ -306,9 +305,8 @@ export class Session {
       mz: (this.held.has('arrowdown') ? 1 : 0) - (this.held.has('arrowup') ? 1 : 0),
       jump: this.jumpQueued,
       dash: this.dashQueued,
-      key: this.pendingKey,
+      key: this.keyQueue.shift() ?? null,
     }
-    this.pendingKey = null
     this.jumpQueued = false
     this.dashQueued = false
     return inp
@@ -496,12 +494,22 @@ export class Session {
     }))
     const localSimPlayer = sim.players[this.localId]
     const acc = localSimPlayer ? accuracy(localSimPlayer.correct, localSimPlayer.wrong) : 100
+    const cfg = waveConfig(sim.wave)
     return {
       time: sim.runClock,
       wave: sim.wave,
       kills: sim.kills,
       over: sim.over,
       phase: sim.phase,
+      gameState: sim.gameState,
+      campaignPhase: sim.campaignPhase,
+      phaseName: cfg.phaseName,
+      waveTotal: cfg.quota,
+      waveRemaining: sim.remainingInWave(),
+      totalWaves: CAMPAIGN_WAVES.length,
+      bossPhase: sim.bossPhase,
+      bossIntroT: sim.bossIntroT,
+      mode: sim.mode,
       intermissionT: sim.intermissionT,
       intermissionMax: sim.intermissionMax,
       nextWave: sim.nextWave,
@@ -641,12 +649,20 @@ export class Session {
       case 'wave': {
         this.cfg.audio.sfx('wave')
         const p = vm?.players[0]
-        this.vfx.text(e.w === 2 ? 'WAVE 2: INDEX REACHES UNLOCKED' : 'WAVE UP', p?.x ?? 0, 9, p?.z ?? 0)
+        const cfg = waveConfig(e.w)
+        this.hud.announce(`PHASE ${cfg.campaignPhase} · ${cfg.phaseName}`, cfg.label)
+        this.vfx.text(cfg.label, p?.x ?? 0, 9, p?.z ?? 0)
         break
       }
       case 'boss': {
         this.cfg.audio.sfx('boss')
         this.vfx.text('JUGGERNAUT INBOUND', 0, 14, -20)
+        break
+      }
+      case 'bossIntro': {
+        this.cfg.audio.sfx('boss')
+        this.hud.announce('PHASE 3 · FINAL BOSS ENCOUNTER', 'JUGGERNAUT OVERLORD INBOUND', 'boss')
+        this.vfx.addTrauma(0.45)
         break
       }
       case 'bossphase': {
@@ -672,9 +688,21 @@ export class Session {
           this.lockFeedbackId = -1
           this.manualCandidateId = -1
           this.cfg.audio.sfx('wave')
-          this.screens.toast('WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
+          const isPhaseShift = e.gameState === 'PhaseTransition'
+          const bonusParts: string[] = []
+          if ((e.bonusArmor ?? 0) > 0) bonusParts.push(`+${e.bonusArmor} ARMOR`)
+          if ((e.bonusHp ?? 0) > 0) bonusParts.push(`+${e.bonusHp} HP`)
+          if ((e.bonusScore ?? 0) > 0) bonusParts.push(`+${e.bonusScore} PTS`)
+          const sub = isPhaseShift
+            ? `INCOMING PHASE ${e.campaignPhase}: ${e.phaseName ?? ''}${bonusParts.length ? ` · ${bonusParts.join(' ')}` : ''}`
+            : `WAVE ${e.nextWave - 1} CLEARED${bonusParts.length ? ` · ${bonusParts.join(' ')}` : ''}`
+          this.hud.announce(isPhaseShift ? 'PHASE TRANSITION' : `WAVE ${e.nextWave - 1} COMPLETE`, sub, 'ok')
+          this.screens.toast(isPhaseShift
+            ? `PHASE ${e.campaignPhase} NEXT (${e.phaseName ?? ''}) — RECOVERY UNLOCKED`
+            : 'WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
         } else if (e.phase === 'ACTIVATING') {
           this.held.clear()
+          this.keyQueue.length = 0
           this.cfg.audio.sfx('checkpoint')
           this.vfx.ring(CHECKPOINT_X, CHECKPOINT_Z, 0x34d399)
           this.vfx.sparkBurst(CHECKPOINT_X, 3.5, CHECKPOINT_Z, 0x38bdf8, 28, 1.4)
@@ -729,10 +757,10 @@ export class Session {
     this.overHandled = true
     this.cfg.audio.sfx(win ? 'win' : 'lose')
     this.cfg.audio.setIntensity(0)
-    const vm = this.lastVM
-    if (!vm) return
     window.setTimeout(() => {
-      if (!this.running) return
+      if (!this.running || !this.overHandled) return
+      const over: 1 | 2 = win ? 1 : 2
+      const vm = this.lastVM ? { ...this.lastVM, over } : this.buildVM()
       this.gameOverShown = true
       const playersForStats = this.statsPlayers()
       this.screens.showGameOver(vm, playersForStats, performance.now() - this.startedAt, this.cfg.mode.toUpperCase(), this.cfg.seed, {
@@ -880,9 +908,9 @@ export class Session {
       const rightZ = -Math.sin(ang)
       const strafe = Math.max(-1, Math.min(1, (vx * rightX + vz * rightZ) / Math.max(1, KINDS[e.kind].speed)))
       view.actor.update(dt, {
-        moving: moveSpeed > 0.6 && (e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24),
+        moving: moveSpeed > 0.45 && (e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24),
         aiming: KINDS[e.kind].gun,
-        speed: 3 + moveSpeed * 0.9,
+        speed: moveSpeed,
         air: e.y > 0.5,
         strafe,
         turnRate: enemyTurn,
@@ -957,8 +985,6 @@ export class Session {
     this.syncPickups(vm, dt)
     // Holographic Checkpoint Terminal (visible during intermission/activation).
     this.syncCheckpoint(vm, dt)
-    // Bubbles.
-    this.syncBubbles(vm, dt)
     // Dynamic combat-physics props (barrels, crates).
     this.propFx.sync(vm.props, dt)
 
@@ -966,7 +992,7 @@ export class Session {
     const focus = vm.players[0] ?? { x: 0, z: 0, y: 0 }
     const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
     const bossPhase = vm.bossMax > 0 ? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3) : 1
-    this.world.setAtmosphere(vm.wave, bossActive, vm.phase, bossPhase)
+    this.world.setAtmosphere(vm.campaignPhase ?? vm.wave, bossActive, vm.phase, bossPhase)
     this.world.update(dt, focus.x, focus.z, this.renderer().camera.position)
     this.world.decayBoom(dt)
   }
@@ -1077,40 +1103,6 @@ export class Session {
     }
   }
 
-  private syncBubbles(vm: ViewModel, _dt: number): void {
-    const key = vm.bubbles.map(b => `${b.x},${b.z},${b.r}`).join(';')
-    if (key !== this.bubbleKey) {
-      this.bubbleKey = key
-      for (const g of this.bubbleMeshes) g.removeFromParent()
-      this.bubbleMeshes.length = 0
-      vm.bubbles.forEach((b, i) => {
-        // Gas hazard: yellow-green haze dome with a painted ground ring.
-        const col = i % 2 ? 0x9aa137 : 0x7f8c2c
-        const g = new THREE.Group()
-        const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(b.r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }),
-        )
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(b.r - 0.7, b.r, 48),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }),
-        )
-        ring.rotation.x = -Math.PI / 2
-        ring.position.y = 0.15
-        g.add(dome, ring)
-        g.position.set(b.x, 0, b.z)
-        this.renderer().scene.add(g)
-        this.bubbleMeshes.push(g)
-      })
-    }
-    const t = performance.now() / 1000
-    this.bubbleMeshes.forEach((g, i) => {
-      g.children[0]?.scale.setScalar(1 + Math.sin(t * 2 + i) * 0.025)
-    })
-  }
-
-  private bubbleKey = ''
-
   /* ------------------------------------------------ lifecycle ------------------------------------------------ */
 
   togglePause(): void {
@@ -1153,7 +1145,7 @@ export class Session {
     this.accumulator = 0
     this.lockFeedbackId = -1
     this.held.clear()
-    this.pendingKey = null
+    this.keyQueue.length = 0
     const seed = this.cfg.mode === 'solo' ? randomCode() : this.cfg.seed
     this.cfg.seed = seed
     const modeLabel = this.cfg.mode === 'daily' ? 'DAILY' : this.cfg.mode === 'solo' ? 'SOLO' : 'CO-OP'

@@ -204,9 +204,76 @@ async function optimizeCharacter(inPath, outPath, params) {
         await io.write(outPath, doc);
 }
 
+/**
+ * Assign realistic tactical PBR materials to untextured default-grey weapon
+ * exports (`gun_w1`, `gun_w2`, `gun_w3`). Never modifies materials that already
+ * carry a baseColorTexture or custom non-default colors.
+ */
+function applyWeaponPbrMaterials(doc, name) {
+        if (!name.startsWith('gun_')) return;
+
+        const isDefaultGrey = (mat) => {
+                if (!mat) return true;
+                if (mat.getBaseColorTexture()) return false;
+                const f = mat.getBaseColorFactor();
+                return Math.abs(f[0] - 0.604) < 0.03 && Math.abs(f[1] - 0.604) < 0.03 && Math.abs(f[2] - 0.604) < 0.03;
+        };
+
+        const finishes = new Map();
+        const getFinish = (key, rgba, metal, rough) => {
+                let m = finishes.get(key);
+                if (!m) {
+                        m = doc.createMaterial(key)
+                                .setBaseColorFactor(rgba)
+                                .setMetallicFactor(metal)
+                                .setRoughnessFactor(rough);
+                        finishes.set(key, m);
+                }
+                return m;
+        };
+
+        for (const node of doc.getRoot().listNodes()) {
+                const mesh = node.getMesh();
+                if (!mesh) continue;
+                const nName = node.getName();
+                for (const prim of mesh.listPrimitives()) {
+                        const orig = prim.getMaterial();
+                        if (!isDefaultGrey(orig)) continue;
+                        const mName = orig?.getName() ?? '';
+
+                        if (name === 'gun_w1') {
+                                if (/^(g2_low|Cylinder|Plane_001|Cube_003|Cube_006)/.test(nName)) {
+                                        prim.setMaterial(getFinish('PistolSlideSteel', [0.11, 0.12, 0.14, 1], 0.58, 0.36));
+                                } else {
+                                        prim.setMaterial(getFinish('PistolPolymer', [0.045, 0.048, 0.055, 1], 0.08, 0.72));
+                                }
+                        } else if (name === 'gun_w2') {
+                                if (/^(Foregrip|Stock_low|Grip_low)/.test(nName)) {
+                                        prim.setMaterial(getFinish('RifleWood', [0.22, 0.095, 0.038, 1], 0.04, 0.64));
+                                } else if (/^Slider_low/.test(nName)) {
+                                        prim.setMaterial(getFinish('RifleBoltSteel', [0.36, 0.38, 0.41, 1], 0.68, 0.28));
+                                } else {
+                                        prim.setMaterial(getFinish('RifleSteel', [0.095, 0.105, 0.12, 1], 0.56, 0.38));
+                                }
+                        } else if (name === 'gun_w3') {
+                                if (mName === 'RotaryCannonBullet' || /^Ammo/.test(nName)) {
+                                        prim.setMaterial(getFinish('RotaryBrass', [0.68, 0.48, 0.16, 1], 0.68, 0.28));
+                                } else if (mName === 'RotaryCannonMagazine' || /^Magazine/.test(nName)) {
+                                        prim.setMaterial(getFinish('RotaryMagPolymer', [0.045, 0.048, 0.056, 1], 0.12, 0.7));
+                                } else if (/^(Barrels|BoltCarrier)/.test(nName)) {
+                                        prim.setMaterial(getFinish('RotaryBarrelSteel', [0.082, 0.09, 0.105, 1], 0.64, 0.3));
+                                } else {
+                                        prim.setMaterial(getFinish('RotaryReceiver', [0.14, 0.155, 0.175, 1], 0.52, 0.4));
+                                }
+                        }
+                }
+        }
+}
+
 /** Static props (guns, building): collapse hierarchy, merge draw calls. */
-async function optimizeStatic(inPath, outPath, params) {
+async function optimizeStatic(inPath, outPath, params, name = '') {
         const doc = await io.read(inPath);
+        applyWeaponPbrMaterials(doc, name);
         await doc.transform(
                 dedup(), // merge duplicate materials FIRST so join() can actually merge
                 flatten(),
@@ -309,7 +376,7 @@ async function main() {
                         const optimize = model.kind === 'character' ? optimizeCharacter : optimizeStatic;
                         // Fresh read per attempt — transforms mutate the Document, and every
                         // attempt must start from the pristine input (keeps runs idempotent).
-                        await optimize(inPath, outPath, params);
+                        await optimize(inPath, outPath, params, model.name);
                         optimizedSize = statSync(outPath).size;
                         usedParams = params;
                         if (optimizedSize <= model.targetBytes) break;
