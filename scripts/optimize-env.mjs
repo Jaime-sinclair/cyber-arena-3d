@@ -113,3 +113,21 @@ await optTexSet(join(p2In, 'tex_metal_plate_02'), join(p2Tex, 'metal'), { size: 
 mkdirSync(p2Tex, { recursive: true })
 copyFileSync(join(p2In, 'neon_photostudio_1k.hdr'), join(p2Tex, 'gallery.hdr'))
 console.log(`HDRI public/textures/env/p2/gallery.hdr: ${(statSync(join(p2Tex, 'gallery.hdr')).size / 1024).toFixed(1)} KB`)
+
+// Phase 3: The Infinite Simulation Chamber
+const p3In = join(ROOT, 'assets', 'env', 'p3')
+const p3Mod = join(ROOT, 'public', 'models', 'env', 'p3')
+const p3Tex = join(ROOT, 'public', 'textures', 'env', 'p3')
+
+await optGlb(join(p3In, 'sim_column.glb'), join(p3Mod, 'sim_column.glb'), { ratio: 0.9, error: 0.001, mergePrims: false })
+await optGlb(join(p3In, 'sim_console.glb'), join(p3Mod, 'sim_console.glb'), { ratio: 0.85, error: 0.0015, mergePrims: false })
+await optGlb(join(p3In, 'sim_node.glb'), join(p3Mod, 'sim_node.glb'), { ratio: 0.85, error: 0.0015, mergePrims: false })
+await optGlb(join(p3In, 'sim_platform.glb'), join(p3Mod, 'sim_platform.glb'), { ratio: 0.85, error: 0.0015, mergePrims: false })
+await optGlb(join(p3In, 'sim_spire.glb'), join(p3Mod, 'sim_spire.glb'), { ratio: 0.85, error: 0.0015, mergePrims: false })
+
+await optTexSet(join(p3In, 'tex_slate_floor_02'), join(p3Tex, 'slate'), { size: 512, quality: 82 })
+await optTexSet(join(p3In, 'tex_metal_plate'), join(p3Tex, 'metalplate'), { size: 512, quality: 82 })
+
+mkdirSync(p3Tex, { recursive: true })
+copyFileSync(join(p3In, 'blue_photo_studio_1k.hdr'), join(p3Tex, 'chamber.hdr'))
+console.log(`HDRI public/textures/env/p3/chamber.hdr: ${(statSync(join(p3Tex, 'chamber.hdr')).size / 1024).toFixed(1)} KB`)

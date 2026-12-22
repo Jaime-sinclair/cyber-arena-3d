@@ -993,7 +993,7 @@ export class Session {
     const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
     const bossPhase = vm.bossMax > 0 ? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3) : 1
     const cPhase = vm.campaignPhase ?? vm.wave
-    this.propFx.setTheme(cPhase <= 1 ? 'atrium' : cPhase === 2 ? 'gallery' : 'classic')
+    this.propFx.setTheme(cPhase <= 1 ? 'atrium' : cPhase === 2 ? 'gallery' : 'chamber')
     this.world.setAtmosphere(cPhase, bossActive, vm.phase, bossPhase)
     const stats = this.localStats()
     this.world.update(dt, focus.x, focus.z, this.renderer().camera.position, {

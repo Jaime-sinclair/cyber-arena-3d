@@ -268,6 +268,69 @@ const galleryInertTex = () => propTexture(256, (g, s) => {
   g.restore()
 })
 
+/** Chamber Core Cache: obsidian carbon housing with crisp white & cyan framing. */
+const chamberCrateTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#181e2c'
+  g.fillRect(0, 0, s, s)
+  g.strokeStyle = 'rgba(34, 211, 238, 0.85)'
+  g.lineWidth = 10
+  g.strokeRect(5, 5, s - 10, s - 10)
+  g.fillStyle = '#090d16'
+  g.fillRect(16, 16, 22, 22)
+  g.fillRect(s - 38, 16, 22, 22)
+  g.fillRect(16, s - 38, 22, 22)
+  g.fillRect(s - 38, s - 38, 22, 22)
+  g.fillStyle = '#8b5cf6'
+  g.fillRect(36, s * 0.24, s - 72, 6)
+  g.save()
+  g.translate(s / 2, s * 0.54)
+  g.fillStyle = '#f8fafc'
+  g.font = '700 32px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('CORE CACHE', 0, -10)
+  g.fillStyle = '#22d3ee'
+  g.font = '600 18px "IBM Plex Mono", monospace'
+  g.fillText('SIM CHAMBER', 0, 24)
+  g.restore()
+})
+
+/** Chamber Arc Overload Cell: deep violet-crimson casing with electric white trim. */
+const chamberExplTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#5b1e5a'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#22d3ee'
+  g.fillRect(0, s * 0.26, s, 8)
+  g.fillRect(0, s * 0.68, s, 8)
+  g.fillStyle = '#0d101d'
+  g.fillRect(0, s * 0.34, s, s * 0.34)
+  g.save()
+  g.translate(s / 2, s * 0.51)
+  g.fillStyle = '#f472b6'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('ARC OVERLOAD', 0, 0)
+  g.restore()
+})
+
+/** Chamber Harmonic Dampener: charcoal cylinder with violet calibration rings. */
+const chamberInertTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#232b3d'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#8b5cf6'
+  g.fillRect(0, s * 0.28, s, 7)
+  g.fillRect(0, s * 0.66, s, 7)
+  g.save()
+  g.translate(s / 2, s * 0.48)
+  g.fillStyle = '#e2e8f0'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('DAMPENER NODE', 0, 0)
+  g.restore()
+})
+
 export class PropRenderer {
   private readonly scene: THREE.Scene
   private readonly vfxSpark: (x: number, y: number, z: number, color: number, n: number, power: number) => void
@@ -309,15 +372,18 @@ export class PropRenderer {
     if (kind === 'crate' && this.crateMat) return this.crateMat
     const isAtrium = this.theme === 'atrium'
     const isGallery = this.theme === 'gallery'
+    const isChamber = this.theme === 'chamber'
     const map = isAtrium
       ? (kind === 'expl' ? atriumExplTex() : kind === 'inert' ? atriumInertTex() : atriumCrateTex())
       : isGallery
         ? (kind === 'expl' ? galleryExplTex() : kind === 'inert' ? galleryInertTex() : galleryCrateTex())
-        : (kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex())
+        : isChamber
+          ? (kind === 'expl' ? chamberExplTex() : kind === 'inert' ? chamberInertTex() : chamberCrateTex())
+          : (kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex())
     const m = new THREE.MeshStandardMaterial({
       map,
-      roughness: isAtrium || isGallery ? (kind === 'crate' ? 0.42 : 0.38) : (kind === 'crate' ? 0.85 : 0.6),
-      metalness: isAtrium || isGallery ? (kind === 'crate' ? 0.24 : 0.52) : (kind === 'crate' ? 0.05 : 0.35),
+      roughness: isAtrium || isGallery || isChamber ? (kind === 'crate' ? 0.42 : 0.36) : (kind === 'crate' ? 0.85 : 0.6),
+      metalness: isAtrium || isGallery || isChamber ? (kind === 'crate' ? 0.28 : 0.56) : (kind === 'crate' ? 0.05 : 0.35),
     })
     if (kind === 'expl') this.explMat = m
     else if (kind === 'inert') this.inertMat = m
