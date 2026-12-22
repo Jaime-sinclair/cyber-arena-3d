@@ -140,6 +140,71 @@ interface ShellView {
 
 const SHELL_GEO = new THREE.ConeGeometry(0.45, 1.6, 10)
 
+export type PropTheme = 'atrium' | 'gallery' | 'chamber' | 'classic'
+
+/** Atrium Competition Data Cube: warm ivory satin finish, champagne trim, DATA CORE stencil. */
+const atriumCrateTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#cfccc2'
+  g.fillRect(0, 0, s, s)
+  g.strokeStyle = 'rgba(202, 176, 118, 0.88)'
+  g.lineWidth = 10
+  g.strokeRect(5, 5, s - 10, s - 10)
+  g.fillStyle = '#2d3542'
+  g.fillRect(16, 16, 22, 22)
+  g.fillRect(s - 38, 16, 22, 22)
+  g.fillRect(16, s - 38, 22, 22)
+  g.fillRect(s - 38, s - 38, 22, 22)
+  g.fillStyle = '#38bdf8'
+  g.fillRect(36, s * 0.24, s - 72, 6)
+  g.save()
+  g.translate(s / 2, s * 0.54)
+  g.fillStyle = '#1e2530'
+  g.font = '700 32px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('DATA CORE', 0, -10)
+  g.fillStyle = '#9a7b42'
+  g.font = '600 18px "IBM Plex Mono", monospace'
+  g.fillText('ATRIUM NODE', 0, 24)
+  g.restore()
+})
+
+/** Atrium Kinetic/Explosive Cylinder: anodized bronze-amber thermal cell. */
+const atriumExplTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#a34a2e'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#d4b270'
+  g.fillRect(0, s * 0.26, s, 8)
+  g.fillRect(0, s * 0.68, s, 8)
+  g.fillStyle = '#1e2530'
+  g.fillRect(0, s * 0.34, s, s * 0.34)
+  g.save()
+  g.translate(s / 2, s * 0.51)
+  g.fillStyle = '#fbbf24'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('THERMAL CELL', 0, 0)
+  g.restore()
+})
+
+/** Atrium Inert Acoustic Bollard: satin slate cylinder with champagne band. */
+const atriumInertTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#4f5866'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#cab076'
+  g.fillRect(0, s * 0.28, s, 7)
+  g.fillRect(0, s * 0.66, s, 7)
+  g.save()
+  g.translate(s / 2, s * 0.48)
+  g.fillStyle = '#f1f5f9'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('ACOUSTIC NODE', 0, 0)
+  g.restore()
+})
+
 export class PropRenderer {
   private readonly scene: THREE.Scene
   private readonly vfxSpark: (x: number, y: number, z: number, color: number, n: number, power: number) => void
@@ -147,6 +212,7 @@ export class PropRenderer {
   private readonly shells: ShellView[] = []
   private readonly barrelGeo = new THREE.CylinderGeometry(1.15, 1.15, 2.6, 16)
   private readonly crateGeo = new THREE.BoxGeometry(2.9, 2.6, 2.9)
+  private theme: PropTheme = 'atrium'
   private explMat: THREE.MeshStandardMaterial | null = null
   private inertMat: THREE.MeshStandardMaterial | null = null
   private crateMat: THREE.MeshStandardMaterial | null = null
@@ -159,14 +225,33 @@ export class PropRenderer {
     this.vfxSpark = spark
   }
 
+  setTheme(theme: PropTheme): void {
+    if (this.theme === theme) return
+    this.theme = theme
+    for (const m of [this.explMat, this.inertMat, this.crateMat]) {
+      m?.map?.dispose()
+      m?.dispose()
+    }
+    this.explMat = null
+    this.inertMat = null
+    this.crateMat = null
+    for (const [, v] of this.views) {
+      v.inner.material = this.mat(v.kind === 'BARREL' ? (v.expl ? 'expl' : 'inert') : 'crate')
+    }
+  }
+
   private mat(kind: 'expl' | 'inert' | 'crate'): THREE.MeshStandardMaterial {
     if (kind === 'expl' && this.explMat) return this.explMat
     if (kind === 'inert' && this.inertMat) return this.inertMat
     if (kind === 'crate' && this.crateMat) return this.crateMat
+    const isAtrium = this.theme === 'atrium'
+    const map = isAtrium
+      ? (kind === 'expl' ? atriumExplTex() : kind === 'inert' ? atriumInertTex() : atriumCrateTex())
+      : (kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex())
     const m = new THREE.MeshStandardMaterial({
-      map: kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex(),
-      roughness: kind === 'crate' ? 0.85 : 0.6,
-      metalness: kind === 'crate' ? 0.05 : 0.35,
+      map,
+      roughness: isAtrium ? (kind === 'crate' ? 0.42 : 0.38) : (kind === 'crate' ? 0.85 : 0.6),
+      metalness: isAtrium ? (kind === 'crate' ? 0.18 : 0.48) : (kind === 'crate' ? 0.05 : 0.35),
     })
     if (kind === 'expl') this.explMat = m
     else if (kind === 'inert') this.inertMat = m

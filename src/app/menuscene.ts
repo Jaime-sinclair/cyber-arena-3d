@@ -20,7 +20,7 @@ export class IdleScene {
 
   constructor(private readonly renderer: GameRenderer) {
     this.renderer.scene.clear()
-    this.world = new World(this.renderer.scene)
+    this.world = new World(this.renderer.scene, this.renderer.renderer)
     this.player = createPlayerActor(true)
     this.player.root.position.set(0, 0, 0)
     this.renderer.scene.add(this.player.root)

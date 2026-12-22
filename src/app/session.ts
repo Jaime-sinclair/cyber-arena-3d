@@ -119,7 +119,7 @@ export class Session {
     this.localId = this.client ? 1 : 0
 
     cfg.renderer.scene.clear()
-    this.world = new World(cfg.renderer.scene)
+    this.world = new World(cfg.renderer.scene, cfg.renderer.renderer)
     this.labels = new LabelSystem(cfg.fxLayer.parentElement ?? document.body)
     this.vfx = new VFX(cfg.renderer.scene, {
       fxLayer: cfg.fxLayer,
@@ -992,8 +992,20 @@ export class Session {
     const focus = vm.players[0] ?? { x: 0, z: 0, y: 0 }
     const bossActive = vm.bossMax > 0 && vm.enemies.some(e => e.kind === 'BOSS')
     const bossPhase = vm.bossMax > 0 ? (vm.bossHp >= 7 ? 1 : vm.bossHp >= 4 ? 2 : 3) : 1
-    this.world.setAtmosphere(vm.campaignPhase ?? vm.wave, bossActive, vm.phase, bossPhase)
-    this.world.update(dt, focus.x, focus.z, this.renderer().camera.position)
+    const cPhase = vm.campaignPhase ?? vm.wave
+    this.propFx.setTheme(cPhase <= 1 ? 'atrium' : 'classic')
+    this.world.setAtmosphere(cPhase, bossActive, vm.phase, bossPhase)
+    const stats = this.localStats()
+    this.world.update(dt, focus.x, focus.z, this.renderer().camera.position, {
+      phase: cPhase,
+      wave: vm.wave,
+      kills: vm.kills,
+      wpm: wpm(stats.correct, performance.now() - this.startedAt),
+      accuracy: accuracy(stats.correct, stats.wrong),
+      remaining: vm.waveRemaining ?? vm.enemies.length,
+      gamePhase: vm.phase ?? 'COMBAT',
+      bossPhase,
+    })
     this.world.decayBoom(dt)
   }
 
