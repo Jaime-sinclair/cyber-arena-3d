@@ -3,6 +3,7 @@ import { RNG, hashString, isValidCode, randomCode } from '../../src/core/rng'
 import { decode, encode, inputToMsg, msgToInput, type NetMsg } from '../../src/core/protocol'
 import { accuracy, dailySeed, formatClock, formatScore, rank, wpm } from '../../src/core/stats'
 import { CurriculumTracker, VOCABULARY_BANK, adaptiveEnemySpeedScale, enemyWordLength, selectTrainingWord, trainingStage } from '../../src/core/typing'
+import { computeLocomotionSync } from '../../src/render/glbactor'
 
 describe('rng', () => {
   it('same seed → identical sequence', () => {
@@ -184,5 +185,30 @@ describe('adaptive typing curriculum', () => {
     tracker.recordResult(VOCABULARY_BANK.BEGINNER[0]!, true)
     tracker.recordResult(VOCABULARY_BANK.BEGINNER[1]!, true)
     expect(tracker.currentLevel(1)).toBe('INTERMEDIATE')
+  })
+})
+
+describe('enemy locomotion synchronization', () => {
+  it('avoids treadmill minimum clamping and scales cadence cleanly with speed and character scale', () => {
+    const runnerSlow = computeLocomotionSync(3.2, 0.82, 1.05, false)
+    const runnerFast = computeLocomotionSync(12.0, 0.82, 1.05, false)
+    const gruntSlow = computeLocomotionSync(2.0, 1.16, 0.68, false)
+    const flankerMid = computeLocomotionSync(4.5, 0.94, 0.95, true)
+    const eliteSlow = computeLocomotionSync(2.0, 1.15, 0.80, true)
+
+    // Slow movers must play noticeably slower than the old 0.60/0.65 treadmill clamp.
+    expect(runnerSlow.timeScale).toBeLessThan(0.5)
+    expect(gruntSlow.timeScale).toBeLessThan(0.3)
+    expect(eliteSlow.timeScale).toBeLessThan(0.32)
+    expect(flankerMid.timeScale).toBeLessThan(0.65)
+
+    // Higher ground velocity produces higher playback speed and fuller stride weight.
+    expect(runnerFast.timeScale).toBeGreaterThan(runnerSlow.timeScale)
+    expect(runnerFast.strideBlend).toBeGreaterThan(runnerSlow.strideBlend)
+
+    // Same ground speed -> larger character takes longer physical strides (lower cadence).
+    const sameSpeedRunner = computeLocomotionSync(5.0, 0.82, 1.05, false)
+    const sameSpeedGrunt = computeLocomotionSync(5.0, 1.16, 0.68, false)
+    expect(sameSpeedGrunt.timeScale).toBeLessThan(sameSpeedRunner.timeScale)
   })
 })

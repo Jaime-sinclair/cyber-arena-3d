@@ -908,9 +908,9 @@ export class Session {
       const rightZ = -Math.sin(ang)
       const strafe = Math.max(-1, Math.min(1, (vx * rightX + vz * rightZ) / Math.max(1, KINDS[e.kind].speed)))
       view.actor.update(dt, {
-        moving: moveSpeed > 0.6 && (e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24),
+        moving: moveSpeed > 0.45 && (e.kind !== 'BOSS' || Math.hypot(nearest.x - e.x, nearest.z - e.z) > 24),
         aiming: KINDS[e.kind].gun,
-        speed: 3 + moveSpeed * 0.9,
+        speed: moveSpeed,
         air: e.y > 0.5,
         strafe,
         turnRate: enemyTurn,

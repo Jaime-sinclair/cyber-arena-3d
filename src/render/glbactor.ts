@@ -784,7 +784,7 @@ export class GlbActor implements ActorView {
     this.recoverW += (((st.recover ?? 0) * (alive ? 1 : 0)) - this.recoverW) * (1 - Math.exp(-dt * 12))
 
     const moving = this.moveW > 0.02
-    if (moving) this.phase += dt * Math.max(2, st.speed * cfg.stepRate * Math.max(0.35, this.moveW))
+    if (moving) this.phase += dt * Math.max(0.8, st.speed * cfg.stepRate * Math.max(0.35, this.moveW))
     const p = this.phase
     const s = Math.sin(p)
     if (alive && !st.air && this.moveW > 0.35 && ((this.prevSin <= 0 && s > 0) || (this.prevSin >= 0 && s < 0))) {
@@ -797,7 +797,7 @@ export class GlbActor implements ActorView {
     this.hurtT = Math.max(0, this.hurtT - dt)
     const hurt = Math.max(this.staggerW * 0.85, this.hurtT > 0 ? Math.sin((this.hurtT / 0.4) * Math.PI) : 0)
     const breathe = Math.sin(this.t * 1.7 + this.seed) * 0.025
-    const strideScale = Math.min(1.15, Math.max(0.32, (st.speed || 12) / 12))
+    const strideScale = Math.min(1.15, Math.max(0.24, (st.speed || 0) / (12 * cfg.scale)))
     const w = this.moveW * cfg.swing * strideScale
     const idleStance = (1 - this.moveW) * this.aimW * 0.14
 
@@ -969,10 +969,11 @@ export class GlbActor implements ActorView {
     hitAct?.setEffectiveWeight(wHit)
 
     const locoScale = 1 - wHit
-    const wMove = this.moveW
+    const sync = computeLocomotionSync(st.speed, this.cfg.scale, this.cfg.stepRate, hasGun)
+    const wMove = this.moveW * sync.strideBlend
     if (hasGun && this.actions.rifleAim && this.actions.rifleRun) {
       const aimBlend = THREE.MathUtils.clamp(this.aimW, 0, 1)
-      this.actions.rifleRun.setEffectiveTimeScale(THREE.MathUtils.clamp((st.speed || 10) / 10.5, 0.65, 1.85))
+      this.actions.rifleRun.setEffectiveTimeScale(sync.timeScale)
       this.actions.rifleRun.setEffectiveWeight(wMove * locoScale)
       this.actions.rifleAim.setEffectiveWeight((1 - wMove) * aimBlend * locoScale)
       this.actions.idle?.setEffectiveWeight((1 - wMove) * (1 - aimBlend) * locoScale)
@@ -980,7 +981,7 @@ export class GlbActor implements ActorView {
     } else {
       const runAct = this.actions.run
       if (runAct) {
-        runAct.setEffectiveTimeScale(THREE.MathUtils.clamp((st.speed || 10) / 11, 0.6, 2.0))
+        runAct.setEffectiveTimeScale(sync.timeScale)
         runAct.setEffectiveWeight(wMove * locoScale)
       }
       this.actions.idle?.setEffectiveWeight((1 - wMove) * locoScale)
@@ -1105,6 +1106,28 @@ export class GlbActor implements ActorView {
       s.bone.quaternion.setFromAxisAngle(s.px, s.ox).premultiply(_q2.setFromAxisAngle(s.pz, s.oz)).multiply(s.restQ)
     }
   }
+}
+
+/**
+ * Map actual world-space velocity, character scale, and role cadence to
+ * Mixamo clip timeScale and stride blend weight so slow movers walk naturally
+ * without treadmill foot-sliding while fast runners hit full sprint cadence.
+ */
+export function computeLocomotionSync(
+  speed: number,
+  scale: number,
+  stepRate: number,
+  hasGun: boolean,
+): { timeScale: number; strideBlend: number } {
+  const safeSpeed = Math.max(0, speed)
+  // Full 1.0x Mixamo run (~0.633s) / rifleRun (~0.733s) covers ~14 / 12.2 u/s at scale 1.
+  const baseSpeed = (hasGun ? 12.2 : 14.0) * Math.max(0.5, scale)
+  const ratio = safeSpeed / baseSpeed
+  const strideBlend = THREE.MathUtils.clamp(0.45 + 0.55 * ratio, 0.45, 1)
+  const effectiveStepScale = Math.max(0.6, strideBlend * 0.6 + 0.4)
+  const cadenceBias = Math.sqrt(Math.max(0.5, stepRate))
+  const timeScale = THREE.MathUtils.clamp((ratio / effectiveStepScale) * cadenceBias, 0.22, 1.75)
+  return { timeScale, strideBlend }
 }
 
 /** Role → template availability check for the factory. */
