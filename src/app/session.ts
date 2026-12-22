@@ -91,7 +91,7 @@ export class Session {
   private startedAt = 0
 
   private readonly held = new Set<string>()
-  private pendingKey: string | null = null
+  private readonly keyQueue: string[] = []
   private jumpQueued = false
   private dashQueued = false
   private lockFeedbackId = -1
@@ -226,7 +226,7 @@ export class Session {
       if (this.paused) return
       const cp = this.lastVM?.checkpoint
       if (this.lastVM?.phase === 'INTERMISSION' && cp?.reached && cp.phrase[cp.progress] === ' ') {
-        this.pendingKey = ' '
+        if (this.keyQueue.length < 16) this.keyQueue.push(' ')
       } else {
         this.jumpQueued = true
       }
@@ -255,12 +255,12 @@ export class Session {
     if (this.paused || this.lastVM?.phase === 'ACTIVATING') return
     if (this.lastVM?.phase === 'INTERMISSION') {
       if (this.lastVM.checkpoint?.reached && /^[A-Z0-9]$/.test(ch)) {
-        this.pendingKey = ch
+        if (this.keyQueue.length < 16) this.keyQueue.push(ch)
       }
       return
     }
     if (!KEYS.includes(ch)) return
-    this.pendingKey = ch
+    if (this.keyQueue.length < 16) this.keyQueue.push(ch)
     this.predictFireFeedback(ch)
   }
 
@@ -305,9 +305,8 @@ export class Session {
       mz: (this.held.has('arrowdown') ? 1 : 0) - (this.held.has('arrowup') ? 1 : 0),
       jump: this.jumpQueued,
       dash: this.dashQueued,
-      key: this.pendingKey,
+      key: this.keyQueue.shift() ?? null,
     }
-    this.pendingKey = null
     this.jumpQueued = false
     this.dashQueued = false
     return inp
@@ -703,6 +702,7 @@ export class Session {
             : 'WAVE CLEAR — ARROW KEYS UNLOCKED FOR RECOVERY', 'ok')
         } else if (e.phase === 'ACTIVATING') {
           this.held.clear()
+          this.keyQueue.length = 0
           this.cfg.audio.sfx('checkpoint')
           this.vfx.ring(CHECKPOINT_X, CHECKPOINT_Z, 0x34d399)
           this.vfx.sparkBurst(CHECKPOINT_X, 3.5, CHECKPOINT_Z, 0x38bdf8, 28, 1.4)
@@ -1145,7 +1145,7 @@ export class Session {
     this.accumulator = 0
     this.lockFeedbackId = -1
     this.held.clear()
-    this.pendingKey = null
+    this.keyQueue.length = 0
     const seed = this.cfg.mode === 'solo' ? randomCode() : this.cfg.seed
     this.cfg.seed = seed
     const modeLabel = this.cfg.mode === 'daily' ? 'DAILY' : this.cfg.mode === 'solo' ? 'SOLO' : 'CO-OP'
