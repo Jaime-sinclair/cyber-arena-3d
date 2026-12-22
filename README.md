@@ -248,13 +248,4 @@ build, kept for reference.
 ## Credits
 
 - Original concept, first build, and the artist models: **Jaime Sinclair**
-- Elite rebuild (2026) and the RANGE HOT real-world redesign: deterministic
-  engine, HD asset pipeline + procedural Mixamo animation, P2P co-op, CI/CD,
-  tests
-- Engineering disciplines applied from the open-source
-  **awesome-gamedev-agent-skills** collection
-  (github.com/gamedev-skills/awesome-gamedev-agent-skills): the
-  physics-tuning, game-feel and camera-systems skills guided the
-  fixed-step/CCD/mass-ratio tuning, the trauma-based shake, and the
-  frame-rate-independent camera smoothing. No code was copied; concepts were
-  applied.
+
