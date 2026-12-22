@@ -502,9 +502,18 @@ describe('ai & steering', () => {
     expect(sim.gameState).toBe('WaveCompleted')
     expect(sim.nextWave).toBe(2)
 
+    const completeCheckpoint = (s: Sim, targetWave: number): void => {
+      const p0 = s.players[0]!
+      p0.x = CHECKPOINT_X
+      p0.z = CHECKPOINT_Z
+      for (const ch of `WAVE${targetWave}`) {
+        s.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+      }
+      drive(s, 75)
+    }
+
     // Activate Wave 2 -> clear Wave 2 -> PhaseTransition into Phase 2 (Wave 3 Heavy Assault).
-    sim.activateNextWave()
-    drive(sim, 2)
+    completeCheckpoint(sim, 2)
     expect(sim.wave).toBe(2)
     expect(sim.gameState).toBe('WaveActive')
     guard = 0
@@ -518,9 +527,8 @@ describe('ai & steering', () => {
     expect(sim.gameState).toBe('PhaseTransition')
     expect(sim.nextWave).toBe(3)
 
-    // Activate Wave 3 (Phase 2 Heavy Assault): verify 2-HP armored Grunt and bonus Armor/HP reward applied.
-    sim.activateNextWave()
-    drive(sim, 3)
+    // Activate Wave 3 (Phase 2 Heavy Assault) via checkpoint typing.
+    completeCheckpoint(sim, 3)
     expect(sim.wave).toBe(3)
     expect(sim.campaignPhase).toBe(2)
     const heavy = sim.enemies.find(e => e.kind === 'GRUNT')
@@ -547,5 +555,56 @@ describe('ai & steering', () => {
     drive(loseSim, 1)
     expect(loseSim.gameState).toBe('GameOver')
     expect(loseSim.over).toBe(2)
+  })
+
+  it('never bypasses checkpoint typing on timer expiration, proximity alone, or activateNextWave()', () => {
+    const sim = new Sim({ seed: 'cp-no-bypass', playerCount: 1 })
+    const p = sim.players[0]!
+    drive(sim, 3)
+
+    sim.debugEnterIntermission(2)
+    sim.events.length = 0
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+
+    // Move onto checkpoint without typing, then let intermission timer expire past 25s -> still INTERMISSION.
+    p.x = CHECKPOINT_X
+    p.z = CHECKPOINT_Z
+    expect(sim.atCheckpoint()).toBe(true)
+    drive(sim, 60 * 30)
+    expect(sim.intermissionT).toBe(0)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+    expect(sim.events.some(ev => ev.t === 'phase' || ev.t === 'wave')).toBe(false)
+
+    // Direct activateNextWave() call without completing typing must not advance the wave.
+    expect(sim.activateNextWave()).toBe(false)
+    expect(sim.phase).toBe('INTERMISSION')
+    expect(sim.wave).toBe(1)
+
+    // Partial/mistyped input resets progress and does not advance.
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'W' }])
+    sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: 'X' }])
+    expect(sim.activationProgress).toBe(0)
+    expect(sim.phase).toBe('INTERMISSION')
+
+    // Completing the exact activation phrase once authorizes exactly one ACTIVATING -> COMBAT transition.
+    sim.events.length = 0
+    for (const ch of ['W', 'A', 'V', 'E', '2']) {
+      sim.step(1 / 60, [{ mx: 0, mz: 0, jump: false, dash: false, key: ch }])
+    }
+    expect(sim.phase).toBe('ACTIVATING')
+    // Duplicate beginWaveActivation calls during activation must be ignored cleanly.
+    sim.beginWaveActivation()
+    drive(sim, 80)
+
+    const actEvents = sim.events.filter(ev => ev.t === 'phase' && ev.phase === 'ACTIVATING')
+    const combatEvents = sim.events.filter(ev => ev.t === 'phase' && ev.phase === 'COMBAT')
+    const waveEvents = sim.events.filter(ev => ev.t === 'wave')
+    expect(actEvents.length).toBe(1)
+    expect(combatEvents.length).toBe(1)
+    expect(waveEvents.length).toBe(1)
+    expect(sim.phase).toBe('COMBAT')
+    expect(sim.wave).toBe(2)
   })
 })

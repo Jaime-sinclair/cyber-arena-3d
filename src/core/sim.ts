@@ -224,6 +224,7 @@ export class Sim {
   nextWave = 2
   pendingWave: number | null = null
   activationProgress = 0
+  private checkpointVerified = false
   private activatingT = 0
   private readonly returnStarts = new Map<number, { x: number; z: number; ang: number }>()
   kills = 0
@@ -568,6 +569,7 @@ export class Sim {
     this.pendingWave = null
     this.gameState = isPhaseShift ? 'PhaseTransition' : 'WaveCompleted'
     this.activationProgress = 0
+    this.checkpointVerified = false
     this.intermissionT = INTERMISSION_DURATION
     this.intermissionMax = INTERMISSION_DURATION
     this.bullets.length = 0
@@ -637,6 +639,7 @@ export class Sim {
 
     this.events.push({ t: 'cp_hit', progress: this.activationProgress })
     if (this.activationProgress >= phrase.length) {
+      this.checkpointVerified = true
       this.beginWaveActivation()
       return 'complete'
     }
@@ -663,7 +666,7 @@ export class Sim {
 
   /** Smooth cinematic transition back to combat formation before spawning next wave. */
   beginWaveActivation(): void {
-    if (this.phase !== 'INTERMISSION' || this.over !== 0) return
+    if (this.phase !== 'INTERMISSION' || this.over !== 0 || !this.checkpointVerified) return
     this.phase = 'ACTIVATING'
     this.activatingT = ACTIVATING_DURATION
     this.intermissionT = 0
@@ -687,8 +690,10 @@ export class Sim {
   }
 
   private finishActivation(): void {
+    if (this.phase !== 'ACTIVATING' || this.over !== 0 || !this.checkpointVerified) return
     this.phase = 'COMBAT'
     this.activationProgress = 0
+    this.checkpointVerified = false
     this.activatingT = 0
     const total = this.players.length
     for (const p of this.players) {
@@ -706,10 +711,11 @@ export class Sim {
     this.startWave(this.nextWave)
   }
 
-  /** Instant activation helper preserved cleanly for state transitions. */
-  activateNextWave(): void {
-    if (this.phase === 'COMBAT' || this.over !== 0) return
+  /** Advance only after checkpoint typing has been verified (never bypasses typing). */
+  activateNextWave(): boolean {
+    if (this.phase === 'COMBAT' || this.over !== 0 || !this.checkpointVerified) return false
     this.finishActivation()
+    return true
   }
 
   /* ------------------------------------------------ combat physics: blasts, chains, mortars ------------------------------------------------ */
@@ -816,6 +822,7 @@ export class Sim {
     this.waveSpawned = 0
     this.waveCleared = 0
     this.pendingWave = null
+    this.checkpointVerified = false
     this.events.push({ t: 'wave', w: this.wave, phase: cfg.campaignPhase, phaseName: cfg.phaseName, quota: cfg.quota })
     if (cfg.boss) {
       // Clear the field, summon the Juggernaut with a dedicated boss introduction.
@@ -1448,7 +1455,6 @@ export class Sim {
     // 6. Phase / Spawning.
     if (this.phase === 'INTERMISSION') {
       this.intermissionT = Math.max(0, this.intermissionT - dt)
-      if (this.intermissionT <= 0) this.beginWaveActivation()
     } else if (this.phase === 'COMBAT') {
       if (this.pendingWave !== null && this.enemies.length === 0) {
         this.enterIntermission(this.pendingWave)
