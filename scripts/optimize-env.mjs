@@ -96,3 +96,20 @@ await optTexSet(join(p1In, 'tex_concrete_panels'), join(p1Tex, 'concrete'), { si
 mkdirSync(p1Tex, { recursive: true })
 copyFileSync(join(p1In, 'rostock_laage_airport_1k.hdr'), join(p1Tex, 'atrium.hdr'))
 console.log(`HDRI public/textures/env/p1/atrium.hdr: ${(statSync(join(p1Tex, 'atrium.hdr')).size / 1024).toFixed(1)} KB`)
+
+// Phase 2: The Immersive Digital Gallery
+const p2In = join(ROOT, 'assets', 'env', 'p2')
+const p2Mod = join(ROOT, 'public', 'models', 'env', 'p2')
+const p2Tex = join(ROOT, 'public', 'textures', 'env', 'p2')
+
+await optGlb(join(p2In, 'standing_picture_frame_01', 'standing_picture_frame_01.gltf'), join(p2Mod, 'display_frame.glb'), { ratio: 0.65, error: 0.002, albedoSize: 512, dataSize: 256, mergePrims: false })
+await optGlb(join(p2In, 'security_light', 'security_light.gltf'), join(p2Mod, 'gallery_spot.glb'), { ratio: 0.45, error: 0.002, albedoSize: 512, dataSize: 256, mergePrims: false })
+await optGlb(join(p2In, 'bronze_ray_statue', 'bronze_ray_statue.gltf'), join(p2Mod, 'ray_sculpture.glb'), { ratio: 0.42, error: 0.002, albedoSize: 512, dataSize: 256 })
+
+await optTexSet(join(p2In, 'tex_granite_tile_04'), join(p2Tex, 'granite'), { size: 512, quality: 82 })
+await optTexSet(join(p2In, 'tex_ribbed_concrete_wall'), join(p2Tex, 'ribbed'), { size: 512, quality: 82 })
+await optTexSet(join(p2In, 'tex_metal_plate_02'), join(p2Tex, 'metal'), { size: 512, quality: 82 })
+
+mkdirSync(p2Tex, { recursive: true })
+copyFileSync(join(p2In, 'neon_photostudio_1k.hdr'), join(p2Tex, 'gallery.hdr'))
+console.log(`HDRI public/textures/env/p2/gallery.hdr: ${(statSync(join(p2Tex, 'gallery.hdr')).size / 1024).toFixed(1)} KB`)

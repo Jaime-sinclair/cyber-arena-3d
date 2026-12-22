@@ -9,6 +9,7 @@ import { ARENA, OBSTACLES, type GamePhase } from '../core/constants'
 import { assets } from './assets'
 import type { EnvLightingTargets, EnvTelemetry, PhaseEnvironment } from './envs/envTypes'
 import { createPhase1Atrium } from './envs/phase1Atrium'
+import { createPhase2Gallery } from './envs/phase2Gallery'
 import { DisposalBag } from './envs/shared'
 
 function makeTexture(size: number, draw: (g: CanvasRenderingContext2D, s: number) => void, repeat = 1): THREE.CanvasTexture {
@@ -249,7 +250,9 @@ export class World {
     this.activePhaseId = phaseId
     this.activeEnv = phaseId === 1
       ? createPhase1Atrium(this.scene, this.renderer)
-      : createLegacyEnvironment(this.scene, phaseId)
+      : phaseId === 2
+        ? createPhase2Gallery(this.scene, this.renderer)
+        : createLegacyEnvironment(this.scene, phaseId)
     this.syncTargetsFromEnv(true)
   }
 

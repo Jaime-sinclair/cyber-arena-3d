@@ -205,6 +205,69 @@ const atriumInertTex = () => propTexture(256, (g, s) => {
   g.restore()
 })
 
+/** Gallery Archive Tech Case: deep sapphire-charcoal, violet trim, ARCHIVE CASE stencil. */
+const galleryCrateTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#252d44'
+  g.fillRect(0, 0, s, s)
+  g.strokeStyle = 'rgba(129, 140, 248, 0.85)'
+  g.lineWidth = 10
+  g.strokeRect(5, 5, s - 10, s - 10)
+  g.fillStyle = '#0f172a'
+  g.fillRect(16, 16, 22, 22)
+  g.fillRect(s - 38, 16, 22, 22)
+  g.fillRect(16, s - 38, 22, 22)
+  g.fillRect(s - 38, s - 38, 22, 22)
+  g.fillStyle = '#22d3ee'
+  g.fillRect(36, s * 0.24, s - 72, 6)
+  g.save()
+  g.translate(s / 2, s * 0.54)
+  g.fillStyle = '#e2e8f0'
+  g.font = '700 32px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('ARCHIVE CASE', 0, -10)
+  g.fillStyle = '#38bdf8'
+  g.font = '600 18px "IBM Plex Mono", monospace'
+  g.fillText('GALLERY NODE', 0, 24)
+  g.restore()
+})
+
+/** Gallery Volatile Plasma Capacitor: dark burgundy housing with magenta hazard band. */
+const galleryExplTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#6c2046'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#e879f9'
+  g.fillRect(0, s * 0.26, s, 8)
+  g.fillRect(0, s * 0.68, s, 8)
+  g.fillStyle = '#131629'
+  g.fillRect(0, s * 0.34, s, s * 0.34)
+  g.save()
+  g.translate(s / 2, s * 0.51)
+  g.fillStyle = '#f0abfc'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('PLASMA CELL', 0, 0)
+  g.restore()
+})
+
+/** Gallery Acoustic Baffle: indigo satin drum with cyan ring. */
+const galleryInertTex = () => propTexture(256, (g, s) => {
+  g.fillStyle = '#2d3756'
+  g.fillRect(0, 0, s, s)
+  g.fillStyle = '#38bdf8'
+  g.fillRect(0, s * 0.28, s, 7)
+  g.fillRect(0, s * 0.66, s, 7)
+  g.save()
+  g.translate(s / 2, s * 0.48)
+  g.fillStyle = '#e0f2fe'
+  g.font = '700 28px "Barlow Condensed", "Arial Narrow", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('SONIC BAFFLE', 0, 0)
+  g.restore()
+})
+
 export class PropRenderer {
   private readonly scene: THREE.Scene
   private readonly vfxSpark: (x: number, y: number, z: number, color: number, n: number, power: number) => void
@@ -245,13 +308,16 @@ export class PropRenderer {
     if (kind === 'inert' && this.inertMat) return this.inertMat
     if (kind === 'crate' && this.crateMat) return this.crateMat
     const isAtrium = this.theme === 'atrium'
+    const isGallery = this.theme === 'gallery'
     const map = isAtrium
       ? (kind === 'expl' ? atriumExplTex() : kind === 'inert' ? atriumInertTex() : atriumCrateTex())
-      : (kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex())
+      : isGallery
+        ? (kind === 'expl' ? galleryExplTex() : kind === 'inert' ? galleryInertTex() : galleryCrateTex())
+        : (kind === 'expl' ? barrelExplTex() : kind === 'inert' ? barrelInertTex() : crateTex())
     const m = new THREE.MeshStandardMaterial({
       map,
-      roughness: isAtrium ? (kind === 'crate' ? 0.42 : 0.38) : (kind === 'crate' ? 0.85 : 0.6),
-      metalness: isAtrium ? (kind === 'crate' ? 0.18 : 0.48) : (kind === 'crate' ? 0.05 : 0.35),
+      roughness: isAtrium || isGallery ? (kind === 'crate' ? 0.42 : 0.38) : (kind === 'crate' ? 0.85 : 0.6),
+      metalness: isAtrium || isGallery ? (kind === 'crate' ? 0.24 : 0.52) : (kind === 'crate' ? 0.05 : 0.35),
     })
     if (kind === 'expl') this.explMat = m
     else if (kind === 'inert') this.inertMat = m
